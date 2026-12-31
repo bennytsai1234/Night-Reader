@@ -23,6 +23,13 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   /// 上一格的時刻。剛開始畫、或從背景回來的第一格沒有。
   Duration? _lastFrame;
   int? _lastTouchFrame;
+  int? _samplingStart;
+
+  /// 只在這一格派送手指位移時有效，逾時的工作不能沿用舊畫面的時間。
+  static int? get samplingStart {
+    final binding = GestureBinding.instance;
+    return binding is NativeTouchBinding ? binding._samplingStart : null;
+  }
 
   TouchRelease? _release;
   TouchGlide? _dragging;
@@ -143,7 +150,14 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       var waiting = false;
       for (final track in _tracks.values.toList(growable: false)) {
         final event = track.sample(start);
-        if (event != null) _sendMove(track, event);
+        if (event != null) {
+          _samplingStart = start;
+          try {
+            _sendMove(track, event);
+          } finally {
+            _samplingStart = null;
+          }
+        }
         if (track.hasLater) {
           waiting = true;
         } else if (track.ended) {

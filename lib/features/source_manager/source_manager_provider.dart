@@ -89,23 +89,26 @@ class ParsedSourceImportResult {
   ];
 }
 
-/// 一次匯入：匯入幾個書源，接著併掉幾個重複書源（ADR 0062）。
-typedef SourceImportCount = ({int imported, int merged});
+/// 一次匯入實際做了什麼：寫進去幾個（其中 [unsupported] 個不支援）、因為這台
+/// 更新過而保留幾個、因為這台剛刪除而略過幾個，接著併掉幾個重複書源（ADR 0062）。
+typedef SourceImportCount = ({
+  int imported,
+  int unsupported,
+  int kept,
+  int removed,
+  int merged,
+});
 
 /// 匯入完的一句話，書源管理與從外部打開的匯入共用。
-String sourceImportMessage(
-  SourceImportCount count, {
-  int unsupported = 0,
-  int outdated = 0,
-}) {
-  final kept = outdated > 0 ? '保留這台更新過的 $outdated 個' : null;
-  if (count.imported == 0) return kept ?? '沒有匯入書源';
-  return [
-    '已匯入 ${count.imported} 個書源',
-    if (unsupported > 0) '其中 $unsupported 個已標記為不支援並停用',
+String sourceImportMessage(SourceImportCount count) {
+  final parts = [
+    if (count.imported > 0) '已匯入 ${count.imported} 個書源',
+    if (count.unsupported > 0) '其中 ${count.unsupported} 個已標記為不支援並停用',
     if (count.merged > 0) '合併 ${count.merged} 個重複的',
-    ?kept,
-  ].join('，');
+    if (count.kept > 0) '保留這台更新過的 ${count.kept} 個',
+    if (count.removed > 0) '略過剛刪除的 ${count.removed} 個',
+  ];
+  return parts.isEmpty ? '沒有匯入書源' : parts.join('，');
 }
 
 class SourceImportService {
@@ -205,21 +208,85 @@ class SourceImportService {
       updatedSources: updatedSources,
       olderSources: olderSources,
       unchangedSources: unchangedSources,
+      existing: existingByUrl,
     );
   }
 
-  /// 匯入書源，接著把重複書源併成一個（ADR 0062）。
-  Future<SourceImportCount> importSources(List<BookSource> sources) async {
-    if (sources.isEmpty) return (imported: 0, merged: 0);
-    // 順序和寫入在同一筆交易裡：中間拖動或同步改的順序不會被讀到的舊順序
-    // 蓋回去。
-    final preparedSources = await _dao.transaction(() async {
-      final prepared = await _prepareImportSources(sources);
-      await _dao.upsertAll(prepared);
-      return prepared;
+  /// 匯入書源，接著把重複書源併成一個（ADR 0062）。從匯入預覽來的給 [seen]
+  /// （預覽時看到的樣子），這台之後改過的不蓋回去（[_stillWanted]）。
+  Future<SourceImportCount> importSources(
+    List<BookSource> sources, {
+    ImportPreviewResult? seen,
+  }) async {
+    // 核對、順序和寫入在同一筆交易裡：中間別處（同步、另一頁）更新、停用、
+    // 刪除或拖動的，不會被讀到的舊樣子蓋回去。
+    final written = await _dao.transaction(() async {
+      final wanted = seen == null
+          ? (sources: sources, kept: 0, removed: 0)
+          : await _stillWanted(sources, seen);
+      if (wanted.sources.isNotEmpty) {
+        await _dao.upsertAll(await _prepareImportSources(wanted.sources));
+      }
+      return wanted;
     });
-    final merged = await mergeDuplicateSources();
-    return (imported: preparedSources.length, merged: merged);
+    final imported = written.sources;
+    return (
+      imported: imported.length,
+      unsupported: imported
+          .where((source) => source.sourceKind == BookSourceKind.unsupported)
+          .length,
+      kept: written.kept,
+      removed: written.removed,
+      merged: imported.isEmpty ? 0 : await _mergeAfterImport(),
+    );
+  }
+
+  /// 這時書源已經寫進去了：併重複書源出錯只記進日誌，不說成匯入失敗。沒併到的
+  /// 下次讀書源管理清單時再併。
+  Future<int> _mergeAfterImport() async {
+    try {
+      return await mergeDuplicateSources();
+    } catch (error, stackTrace) {
+      AppLog.e('匯入後併重複書源失敗', error: error, stackTrace: stackTrace);
+      return 0;
+    }
+  }
+
+  /// 預覽開著、排隊等寫入時這台可能已經改過：[chosen] 照這台現在的再比一次。
+  /// 不再比這台新的拿掉（預覽時就列為較舊、讀者自己勾的照樣匯入）；預覽時有、
+  /// 現在沒有的是剛刪掉的，不加回來；預覽之後才停用的留著停用。
+  Future<({List<BookSource> sources, int kept, int removed})> _stillWanted(
+    List<BookSource> chosen,
+    ImportPreviewResult seen,
+  ) async {
+    final now = await previewImport(chosen);
+    final outdated = {
+      for (final source in [...now.olderSources, ...now.unchangedSources])
+        source.bookSourceUrl,
+    }..removeAll(seen.olderSources.map((source) => source.bookSourceUrl));
+    final sources = <BookSource>[];
+    var kept = 0;
+    var removed = 0;
+    for (final source in chosen) {
+      final before = seen.existing[source.bookSourceUrl];
+      final current = now.existing[source.bookSourceUrl];
+      if (before != null && current == null) {
+        removed++;
+      } else if (outdated.contains(source.bookSourceUrl)) {
+        kept++;
+      } else {
+        if (current != null) {
+          if (!current.enabled && (before?.enabled ?? true)) {
+            source.enabled = false;
+          }
+          if (!current.enabledExplore && (before?.enabledExplore ?? true)) {
+            source.enabledExplore = false;
+          }
+        }
+        sources.add(source);
+      }
+    }
+    return (sources: sources, kept: kept, removed: removed);
   }
 
   /// 下載匯入內容。網址結尾是 `#requestWithoutUA` 時拿掉它、下載時不送
@@ -1603,13 +1670,15 @@ class SourceManagerProvider with ChangeNotifier {
 
   /// 直接匯入書源列表（跳過預覽）。清單忙著時丟出 [StateError]：選單在忙時
   /// 灰掉，會走到這裡的是預覽面板開著時才忙起來的（例如背景工作開始校驗）。
-  Future<SourceImportCount> importSources(List<BookSource> sources) async {
-    if (sources.isEmpty) return (imported: 0, merged: 0);
+  Future<SourceImportCount> importSources(
+    List<BookSource> sources, {
+    ImportPreviewResult? seen,
+  }) async {
     if (isMutationBusy) throw StateError('書源管理正在改書源，等它做完再匯入');
     _work = _ListWork.importing;
     notifyListeners();
     try {
-      final count = await _importService.importSources(sources);
+      final count = await _importService.importSources(sources, seen: seen);
       // 寫完了：剩下的重讀和一般的重讀一樣，可以併重複書源（背景工作在跑
       // 時匯入自己沒併、這時剛做完的），由最新一次讀清單收。
       _work = _ListWork.reloading;

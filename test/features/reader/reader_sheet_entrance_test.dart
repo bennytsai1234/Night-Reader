@@ -196,6 +196,15 @@ void main() {
     await finish(tester);
   });
 
+  for (final width in [320.0, 360.0]) {
+    testWidgets('寬 $width 的手機，朗讀面板的色點與名稱換場時不橫移', (tester) async {
+      await openReaderOn(tester, size: Size(width, 1200));
+      await expectSteadyEntrance(tester, '朗讀');
+      await closePanel(tester);
+      await finish(tester);
+    });
+  }
+
   for (final brightness in [Brightness.dark, Brightness.light]) {
     testWidgets('三種面板滑入第一幀只畫骨架，換成內容前後高度不變（$brightness）', (tester) async {
       await openReaderOn(tester, brightness: brightness);

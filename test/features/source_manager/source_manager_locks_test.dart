@@ -14,6 +14,7 @@ import 'package:night_reader/core/source/source_dedupe.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -65,11 +66,20 @@ class _GatedImport extends SourceImportService {
   final gate = Completer<void>();
 
   @override
-  Future<SourceImportCount> importSources(List<BookSource> sources) async {
+  Future<SourceImportCount> importSources(
+    List<BookSource> sources, {
+    ImportPreviewResult? seen,
+  }) async {
     await gate.future;
-    if (!mergeSkipped) return super.importSources(sources);
+    if (!mergeSkipped) return super.importSources(sources, seen: seen);
     await _dao.upsertAll(sources);
-    return (imported: sources.length, merged: 0);
+    return (
+      imported: sources.length,
+      unsupported: 0,
+      kept: 0,
+      removed: 0,
+      merged: 0,
+    );
   }
 }
 
@@ -177,7 +187,8 @@ void main() {
     expect(provider.isMutationBusy, isTrue);
 
     importer.gate.complete();
-    expect(await importing, (imported: 1, merged: 0));
+    final count = await importing;
+    expect((count.imported, count.merged), (1, 0));
     expect(provider.isLoading, isFalse);
     expect(provider.isMutationBusy, isFalse);
     expect(provider.totalSourceCount, 4);

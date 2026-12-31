@@ -14,7 +14,10 @@ import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.RoundedCorner
+import android.view.SurfaceControl
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -23,7 +26,9 @@ import androidx.core.content.FileProvider
 import android.content.IntentSender
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.android.FlutterFragment
+import io.flutter.embedding.android.FlutterSurfaceView
 import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.engine.FlutterShellArgs
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -46,6 +51,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var comicFolder: MethodChannel? = null
     private var comicFolderResult: MethodChannel.Result? = null
     private var comicFolderDest: String? = null
+    private var scrollStart: ScrollStart? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 系統選字選單（PROCESS_TEXT）交給夜讀：先換成一次文字分享，分享套件
@@ -57,6 +63,22 @@ class MainActivity : AudioServiceFragmentActivity() {
         super.onCreate(savedInstanceState)
         privacyWindow.attach()
         requestHighestRefreshRate()
+        if (Build.VERSION.SDK_INT >= 35 &&
+            !intent.getBooleanExtra(FlutterShellArgs.ARG_KEY_ENABLE_HCPP_AND_SURFACE_CONTROL, false)
+        ) {
+            scrollStart = ScrollStart.create { id ->
+                val flutter = findViewById<FlutterView>(FlutterFragment.FLUTTER_VIEW_ID)
+                val surface = flutter?.getChildAt(0) as? FlutterSurfaceView
+                if (surface != null && surface.isShown && surface.alpha == 1f &&
+                    surface.holder.surface.isValid
+                ) {
+                    // 只指定起步時刻。連續送圖時無法從視窗端逐張對應繪圖編號。
+                    SurfaceControl.Transaction().use {
+                        surface.applyTransactionToFrame(it.setFrameTimeline(id))
+                    }
+                }
+            }
+        }
         openBackgroundWorkIfAsked(this.intent)
         // 重建時系統把同一個 intent 再交一次，不算又點了一次捷徑。
         if (savedInstanceState == null) ContinueShortcut.openIfAsked(this.intent)
@@ -68,7 +90,18 @@ class MainActivity : AudioServiceFragmentActivity() {
         privacyWindow.applyColors()
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        scrollStart?.onTouch(
+            event.actionMasked,
+            event.pointerCount == 1 && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+                event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout(),
+            event.downTime,
+        )
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onPause() {
+        scrollStart?.cancel()
         privacyWindow.onPause()
         super.onPause()
     }
@@ -81,6 +114,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) scrollStart?.cancel()
         // 分割畫面並排開著設定時，夜讀一直算在前景，切回來只會重新取得焦點。
         if (hasFocus) resendSettingsIfClockFormatChanged()
         super.onWindowFocusChanged(hasFocus)
@@ -198,6 +232,14 @@ class MainActivity : AudioServiceFragmentActivity() {
         this.readerDevice = readerDevice
         readerDevice.setMethodCallHandler { call, result ->
             when (call.method) {
+                "watchScroll" -> {
+                    (call.arguments as? Number)?.let { scrollStart?.watch(it.toLong()) }
+                    result.success(null)
+                }
+                "firstScroll" -> {
+                    (call.arguments as? Number)?.let { scrollStart?.firstScroll(it.toLong()) }
+                    result.success(null)
+                }
                 "setVolumeKeyPaging" -> {
                     volumeKeyPaging = call.arguments as? Boolean ?: false
                     result.success(null)
