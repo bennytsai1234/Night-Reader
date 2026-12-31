@@ -393,7 +393,11 @@ class _SourceCheckTaskQueue {
 class _SourceCheckExecutionPool {
   final int workerCount;
   final Future<SourceCheckEntry?> Function(String sourceUrl) checkSource;
-  final Future<SourceCheckEntry?> Function(String sourceUrl, Object error)
+  final Future<SourceCheckEntry?> Function(
+    String sourceUrl,
+    Object error,
+    StackTrace stack,
+  )
   recordFailure;
   final bool Function() shouldContinue;
 
@@ -425,7 +429,7 @@ class _SourceCheckExecutionPool {
         } catch (error, stack) {
           AppLog.e('書源校驗任務失敗（${error.runtimeType}）', stackTrace: stack);
           // 記不下來的往外丟，不算校驗完。
-          entry = await recordFailure(url, error);
+          entry = await recordFailure(url, error, stack);
         }
         // 停下的那一刻剛好有結果的也算校驗完；沒有結果的是被打斷了。
         if (shouldContinue() || entry != null) onFinished(url, entry);
@@ -508,7 +512,9 @@ class CheckSourceService extends ChangeNotifier {
   /// 寫回時書源已經換過規則或刪掉了的：這次的結果不算，不進報告。
   final Set<String> _discarded = {};
 
-  /// 結果還沒寫進資料庫的書源：排著的（[_pendingStatusWrites]）加上正在寫的。
+  /// 結果還沒寫進資料庫的書源：排著的（[_pendingStatusWrites]）、正在寫的，加上
+  /// 暫停前沒存成功、這一輪還沒存好的。寫進去，或發現書源換過規則、刪掉了才
+  /// 拿掉，收尾時剩下的就是沒存成功的。
   final Set<String> _unwrittenUrls = {};
 
   /// 校驗完、還沒回報 [SourceCheckFinished] 的書源：等它的結果寫進資料庫。
@@ -581,15 +587,14 @@ class CheckSourceService extends ChangeNotifier {
 
   /// 書源清單照資料庫重讀了（[sources] 是全部書源），丟掉不再代表書源現況
   /// 的進度，那些列改照資料庫顯示：校驗之後被別處改寫或刪掉的書源（和
-  /// 「沒有異常」篩選一致），和校驗停下時還沒做完、停在「等待校驗」的。
-  /// 這一輪還沒做完（停下中也算）不丟：結果分批寫進資料庫，按了停止
-  /// 也要等跑著的書源停下、寫完才算數，清單要等做完才重讀。
+  /// 「沒有異常」篩選一致）。這一輪還沒做完（停下中也算）不丟：結果分批寫進
+  /// 資料庫，按了停止也要等跑著的書源停下、寫完才算數，清單要等做完才重讀。
   void forgetOutdatedProgress(Iterable<BookSource> sources) {
     if (_phase != _CheckPhase.idle || _sourceProgress.isEmpty) return;
     final byUrl = {for (final source in sources) source.bookSourceUrl: source};
     _sourceProgress.removeWhere((url, progress) {
       final source = byUrl[url];
-      return !progress.isFinal || source == null || !progress.describes(source);
+      return source == null || !progress.describes(source);
     });
   }
 
@@ -652,7 +657,8 @@ class CheckSourceService extends ChangeNotifier {
   /// 前就等著的（[urls] 裡的），接著做時直接從第二次開始。
   ///
   /// 有書源讀不到時，其他的校驗完、照常收尾（[lastReport] 是這一輪的）才丟出
-  /// 錯誤。校驗過卻沒存成功的，丟不丟出錯誤都交給 [onUnsaved]。
+  /// 錯誤。[unsaved] 是暫停前沒存成功的（[urls] 裡的）；收尾後還是沒存成功的，
+  /// 連同這一輪的，丟不丟出錯誤都整份交給 [onUnsaved]，和報告是同一份。
   Future<SourceCheckReport> check(
     List<String> urls, {
     SourceCheckResultListener? onResult,
@@ -662,6 +668,7 @@ class CheckSourceService extends ChangeNotifier {
     SourceCheckFinished? onFinished,
     Set<String> awaitingRecheck = const {},
     void Function(String sourceUrl)? onAwaitingRecheck,
+    Set<String> unsaved = const {},
     void Function(Set<String> sourceUrls)? onUnsaved,
   }) async {
     // 上一輪按了停止、還在寫結果時也不開始：開始了，上一輪收尾時會蓋掉這一輪。
@@ -676,6 +683,7 @@ class CheckSourceService extends ChangeNotifier {
         onFinished,
         awaitingRecheck,
         onAwaitingRecheck,
+        unsaved,
         onUnsaved,
         _spawn ?? spawn ?? spawnSourceCheck,
       );
@@ -683,6 +691,7 @@ class CheckSourceService extends ChangeNotifier {
       // 夜讀自己的校驗流程出錯，或讀不到書源：回到閒著並馬上通知，不然下一輪
       // 開不了，看著校驗狀態的人也以為還在跑。
       _phase = _CheckPhase.idle;
+      _sourceProgress.removeWhere((_, progress) => !progress.isFinal);
       _notifyIfAlive(immediate: true);
       rethrow;
     }
@@ -719,6 +728,7 @@ class CheckSourceService extends ChangeNotifier {
     SourceCheckFinished? onFinished,
     Set<String> awaitingRecheck,
     void Function(String sourceUrl)? onAwaitingRecheck,
+    Set<String> unsavedBefore,
     void Function(Set<String> sourceUrls)? onUnsaved,
     SourceCheckSpawner spawn,
   ) async {
@@ -740,7 +750,9 @@ class CheckSourceService extends ChangeNotifier {
       ..addAll(sourceUrls.where(awaitingRecheck.contains));
     _activeTasks.clear();
     _pendingStatusWrites.clear();
-    _unwrittenUrls.clear();
+    _unwrittenUrls
+      ..clear()
+      ..addAll(sourceUrls.where(unsavedBefore.contains));
     _unreported.clear();
     _discarded.clear();
     _skippedCount = doneBefore - earlier.length;
@@ -764,6 +776,7 @@ class CheckSourceService extends ChangeNotifier {
         workerCount: again ? _recheckConcurrency : _sourceCheckConcurrency,
         checkSource: (url) async {
           final source = await _readSource(url);
+          if (source == null) _unwrittenUrls.remove(url);
           if (source == null || _shouldIgnoreSourceUpdate(url)) return null;
           started[url] = source;
           final entry = await _checkSingleSourceWithBudget(
@@ -776,13 +789,11 @@ class CheckSourceService extends ChangeNotifier {
           started.remove(url);
           return entry;
         },
-        recordFailure: (url, error) async {
+        recordFailure: (url, error, stack) async {
           final source = started.remove(url);
           // 連書源都讀不到：不是書源的問題，不標它，也不算校驗完；其他的校驗
           // 完，這一輪以出錯收尾。
-          if (source == null) {
-            Error.throwWithStackTrace(error, StackTrace.current);
-          }
+          if (source == null) Error.throwWithStackTrace(error, stack);
           return _recordUnexpectedSourceFailure(source, error);
         },
         shouldContinue: () => isChecking,
@@ -833,10 +844,14 @@ class CheckSourceService extends ChangeNotifier {
     await _flushPendingStatusWrites(last: true);
     _phase = _CheckPhase.idle;
     final unsaved = {..._unwrittenUrls};
+    final checkedAny = _sourceProgress.isNotEmpty;
+    // 沒做完的（「等待校驗」「等待重新校驗」）也拿掉：清單可能重讀不了，不能
+    // 靠重讀時才丟。
+    _sourceProgress.removeWhere(
+      (url, progress) => !progress.isFinal || unsaved.contains(url),
+    );
     if (unsaved.isNotEmpty) {
-      _sourceProgress.removeWhere((url, _) => unsaved.contains(url));
       _appendLog('${unsaved.length} 個書源的結果沒存成功，要再校驗一次');
-      onUnsaved?.call(unsaved);
     }
     _lastReport = SourceCheckReport(
       [
@@ -853,10 +868,14 @@ class CheckSourceService extends ChangeNotifier {
     _appendLog('校驗完成：${_lastReport.summary}');
     CrashTrail.action('校驗書源結束：${_lastReport.summary}');
     // 一個都還沒校驗就讀不到書源的，清單沒有要重讀的。
-    if (failure == null || _sourceProgress.isNotEmpty || unsaved.isNotEmpty) {
-      _finishedRunCount++;
-    }
+    if (failure == null || checkedAny) _finishedRunCount++;
     _notifyIfAlive();
+    try {
+      onUnsaved?.call(unsaved);
+    } catch (error, stack) {
+      AppLog.e('交出沒存成功的書源時出錯：${loggableError(error)}', stackTrace: stack);
+      failure ??= (error, stack);
+    }
     if (failure case (final error, final stack)) {
       Error.throwWithStackTrace(error, stack);
     }

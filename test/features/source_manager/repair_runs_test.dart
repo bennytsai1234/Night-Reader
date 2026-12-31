@@ -560,6 +560,7 @@ void main() {
               required onFinished,
               required awaitingRecheck,
               required onAwaitingRecheck,
+              required unsaved,
               required onUnsaved,
             }) async {
               doneBeforeSeen?.add(doneBefore);
@@ -620,6 +621,7 @@ void main() {
           required onFinished,
           required awaitingRecheck,
           required onAwaitingRecheck,
+          required unsaved,
           required onUnsaved,
         }) async => null,
         file: _MemoryFile(),

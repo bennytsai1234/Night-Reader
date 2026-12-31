@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
@@ -10,7 +11,12 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/features/source_manager/source_check_job.dart';
+import 'package:night_reader/features/source_manager/source_manager_page.dart';
+import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/settle_io.dart';
@@ -20,6 +26,13 @@ class _FailingDao extends BookSourceDao {
   Set<String> failing = {};
   Set<String> unreadable = {};
   Future<void> Function(String url)? onRead;
+  bool listUnreadable = false;
+
+  @override
+  Future<List<BookSource>> getAllPart() async {
+    if (listUnreadable) throw StateError('清單讀不到');
+    return super.getAllPart();
+  }
 
   @override
   Future<void> upsertAll(List<BookSource> sources) async {
@@ -316,6 +329,221 @@ void main() {
         );
       });
     }
+  });
+
+  group('continued after a failed save,', () {
+    /// 第一次校驗：[urls] 的第二、三個沒存成功，回傳按了繼續的那一次。
+    Future<(SourceCheckJob, _MemoryFile)> continued({
+      Set<String> unreadable = const {},
+    }) async {
+      dao
+        ..failing = {urls[1], urls[2]}
+        ..unreadable = unreadable;
+      final first = _MemoryFile();
+      final run = SourceCheckJob.of(
+        service,
+        SourceCheckPlan(urls),
+        file: first,
+      ).run();
+      unreadable.isEmpty
+          ? await run
+          : await expectLater(run, throwsA(isA<StateError>()));
+      expect(PausedSourceCheck.instance.plan!.unsaved, {urls[1], urls[2]});
+      dao
+        ..failing = {}
+        ..unreadable = {};
+      final (plan, _) = PausedSourceCheck.instance.take()!;
+      final file = _MemoryFile();
+      return (SourceCheckJob.of(service, plan, file: file), file);
+    }
+
+    /// 報告、摘要、暫停中的膠囊與存檔說的是同一份。
+    void expectSame(
+      SourceCheckJob job,
+      _MemoryFile file, {
+      required Set<String> unsaved,
+      required int checked,
+      bool ended = false,
+    }) {
+      expect(service.lastReport.unsaved, unsaved);
+      expect(job.plan.unsaved, unsaved);
+      expect(
+        service.statusMsg,
+        startsWith('${unsaved.length} 個沒存成功，校驗了 $checked/4 個'),
+      );
+      expect(PausedSourceCheck.instance.isPaused, !ended);
+      if (ended) return;
+      expect(SourceCheckPlan.decode(file.text!)!.unsaved, unsaved);
+      expect(
+        sourceCheckPausedText(PausedSourceCheck.instance.plan!),
+        startsWith('${unsaved.length} 個沒存成功，校驗了 $checked／4 個'),
+      );
+    }
+
+    for (final ended in [false, true]) {
+      test('still unreadable when ${ended ? 'end' : 'pause'} is pressed, the '
+          'ones from before are told again', () async {
+        final (job, file) = await continued();
+        String? written;
+        dao
+          ..unreadable = urls.toSet()
+          ..onRead = (_) async {
+            if (job.phase.settling) return;
+            ended ? job.endFromSystem() : job.pauseFromSystem();
+            written = file.text;
+          };
+        await expectLater(job.run(), throwsA(isA<StateError>()));
+        expectSame(
+          job,
+          file,
+          unsaved: {urls[1], urls[2]},
+          checked: 2,
+          ended: ended,
+        );
+        expect(file.closed, ended);
+        if (ended) expect(file.text, written, reason: '結束後不寫續跑檔');
+      });
+    }
+
+    test('one saved, one unreadable and a new one not saved', () async {
+      final (job, file) = await continued(unreadable: {urls[3]});
+      dao
+        ..unreadable = {urls[2]}
+        ..failing = {urls[3]};
+      await expectLater(job.run(), throwsA(isA<StateError>()));
+      expectSame(job, file, unsaved: {urls[2], urls[3]}, checked: 2);
+      expect(
+        {for (final entry in service.lastReport.entries) entry.sourceUrl},
+        {urls[0], urls[1]},
+      );
+    });
+
+    test(
+      'deleted or replaced ones are no longer waiting to be saved',
+      () async {
+        final (job, file) = await continued(unreadable: {urls[3]});
+        await dao.deleteByUrl(urls[1]);
+        dao.failing = {urls[3]};
+        onCheck = (url) async {
+          if (url != urls[2]) return;
+          await dao.upsert(
+            BookSource(
+              bookSourceUrl: url,
+              bookSourceName: url,
+              searchUrl: '/new?q={{key}}',
+            ),
+          );
+        };
+        await job.run();
+        expectSame(job, file, unsaved: {urls[3]}, checked: 3);
+        expect(service.lastReport.skipped, 2);
+      },
+    );
+
+    test(
+      'one found deleted while pausing is no longer waiting either',
+      () async {
+        final (job, _) = await continued();
+        await dao.deleteByUrl(urls[1]);
+        dao.onRead = (_) async => job.pauseFromSystem();
+        await job.run();
+        expect(service.lastReport.unsaved, {urls[2]});
+        expect(PausedSourceCheck.instance.plan!.unsaved, {urls[2]});
+      },
+    );
+  });
+
+  test('an error while handing over the unsaved ones does not hide the '
+      'read error or the report', () async {
+    dao
+      ..failing = urls.toSet()
+      ..unreadable = {urls[3]};
+    (WorkPhase?, String)? told;
+    Object? error;
+    StackTrace? stack;
+    try {
+      await service.check(
+        urls,
+        onUnsaved: (_) {
+          told = (service.workPhase, service.statusMsg);
+          throw ArgumentError('交出名單出錯');
+        },
+      );
+    } catch (caught, trace) {
+      (error, stack) = (caught, trace);
+    }
+    expect(error, isA<StateError>());
+    expect('$stack', contains('getByUrl'));
+    expect(told!.$1, isNull);
+    expect(told!.$2, startsWith('3 個沒存成功，校驗了 0/4 個'));
+    expect(service.lastReport.unsaved, urls.take(3).toSet());
+
+    dao
+      ..failing = {}
+      ..unreadable = {};
+    expect((await service.check(urls)).healthyCount, 4);
+  });
+
+  testWidgets('the list cannot be read again either: no row keeps spinning, '
+      'and what to check again is kept', (tester) async {
+    GetIt.instance.registerSingleton<CheckSourceService>(service);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SourceManagerPage(),
+      ),
+    );
+    const frame = Duration(milliseconds: 100);
+    await pumpUntil(
+      tester,
+      () => find.text(urls[0]).evaluate().isNotEmpty,
+      what: '書源清單',
+      frame: frame,
+    );
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text(urls[0]).first),
+      listen: false,
+    );
+    timeouts = {urls[0]};
+    dao.unreadable = {urls[3]};
+    onCheck = (_) async => dao
+      ..listUnreadable = true
+      ..unreadable = urls.toSet()
+      ..failing = urls.toSet();
+    Object? error;
+    var done = false;
+    final run = SourceCheckJob.of(
+      service,
+      SourceCheckPlan(urls),
+      file: _MemoryFile(),
+    ).run().catchError((Object e) => error = e).whenComplete(() => done = true);
+    await pumpUntil(
+      tester,
+      () => done && provider.loadErrorMessage != null,
+      what: '清單重讀失敗',
+      frame: frame,
+    );
+    await run;
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(error, isA<StateError>());
+    expect(provider.pausedCheck.plan!.awaitingRecheck, {urls[0]});
+    expect(find.text(urls[0]), findsWidgets);
+    expect(find.textContaining('2 個沒存成功'), findsOneWidget);
+    expect(find.text('等待重新校驗'), findsNothing);
+    expect(find.text('校驗成功'), findsNothing);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SourceCheckStatusBar),
+        matching: find.text('結束'),
+      ),
+    );
+    await settleIo(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('等待重新校驗'), findsNothing);
+    expect(find.textContaining('2 個沒存成功'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   test('ended while paused, the summary counts the skipped ones too', () async {

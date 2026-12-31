@@ -185,6 +185,7 @@ typedef SourceCheckRunner = Future<SourceCheckReport?> Function(
   required SourceCheckFinished onFinished,
   required Set<String> awaitingRecheck,
   required void Function(String sourceUrl) onAwaitingRecheck,
+  required Set<String> unsaved,
   required void Function(Set<String> sourceUrls) onUnsaved,
 });
 
@@ -229,6 +230,7 @@ class SourceCheckJob implements BackgroundJob {
                required onFinished,
                required awaitingRecheck,
                required onAwaitingRecheck,
+               required unsaved,
                required onUnsaved,
              }) => service.check(
                urls,
@@ -237,6 +239,7 @@ class SourceCheckJob implements BackgroundJob {
                onFinished: onFinished,
                awaitingRecheck: awaitingRecheck,
                onAwaitingRecheck: onAwaitingRecheck,
+               unsaved: unsaved,
                onUnsaved: onUnsaved,
              ),
          file: file,
@@ -320,8 +323,11 @@ class SourceCheckJob implements BackgroundJob {
           plan.awaitingRecheck.add(url);
           if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
         },
+        unsaved: {...plan.unsaved},
         onUnsaved: (urls) {
-          plan.unsaved.addAll(urls);
+          plan.unsaved
+            ..clear()
+            ..addAll(urls);
           if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
         },
       );
