@@ -88,6 +88,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
       body: ValueListenableBuilder<Object>(
         valueListenable: _groups.shape,
         builder: (context, _, _) => GroupedListView(
+          paintsRowsAhead: true,
           children: [
             _typography,
             ..._groups.pageLayout(),

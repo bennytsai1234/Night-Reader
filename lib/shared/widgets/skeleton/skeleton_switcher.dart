@@ -31,8 +31,9 @@ class SkeletonSwitcher extends StatefulWidget {
     this.entrance,
     this.backdrop,
     this.onRevealed,
+    this.paintsUnderSkeleton = false,
     this.fit = StackFit.expand,
-  });
+  }) : assert(!paintsUnderSkeleton || backdrop != null, '沒有墊色蓋不住內容');
 
   final bool loading;
   final Widget skeleton;
@@ -40,6 +41,11 @@ class SkeletonSwitcher extends StatefulWidget {
 
   /// 骨架換成內容、換場播完的那一刻（內容已經照常排好）。
   final VoidCallback? onRevealed;
+
+  /// 內容一塊塊建好時就在骨架底下畫出來（要有 [backdrop] 蓋著，看不到）。平常
+  /// 換場開始才畫，整頁的字第一次用到、字形要現做，全擠在換場動起來的那一格；
+  /// 先畫的話每一格只多剛建好的那一塊。給字多、都在畫面靜止時才建的頁面用。
+  final bool paintsUnderSkeleton;
 
   /// 頁面撐滿內容區；依內容收縮的面板沿用自然高度。
   final StackFit fit;
@@ -301,7 +307,8 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
     final loading = widget.loading || entrance != null || _resting != null;
     // 還沒開始換場：內容建在骨架底下看不到（有墊色時被骨架整個蓋住，沒有
     // 時全透明），例如等封面、開 App 長完停時拍好兩張定格畫面到換場前的那段
-    // （ADR 0035）。不畫（手機不必每一格多畫一整頁看不到的書架），也點不到。
+    // （ADR 0035）。不畫（手機不必每一格多畫一整頁看不到的書架），除非要先把
+    // 字形做好（[SkeletonSwitcher.paintsUnderSkeleton]）；也點不到。
     final covered = _controller.isDismissed;
     final hidden = loading || covered || reveal != null && reveal.waiting;
     // 換場開始與結束時只是自己的動畫狀態變了，沿用同一個內容元件，整頁內容
@@ -355,7 +362,7 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
             sweep: _sweep,
             // 還沒淡入或正在淡出的內容不接點擊、不給讀屏念。
             child: PaintedWhen(
-              shown: !covered,
+              shown: !covered || widget.paintsUnderSkeleton,
               child: IgnorePointer(
                 ignoring: hidden,
                 child: ExcludeSemantics(excluding: hidden, child: content),
