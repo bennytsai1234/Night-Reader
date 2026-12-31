@@ -418,7 +418,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
                   _save();
                 },
                 controller: _url,
-                hintText: 'https://api.openai.com/v1',
+                hintText: 'https://主機/v1',
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.next,
               ),

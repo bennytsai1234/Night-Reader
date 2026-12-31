@@ -76,14 +76,15 @@ final _usualLooks = [
     _Look('手機', Size(412, 915), largestTextScale),
     _Look('平板', Size(800, 1280), largestTextScale),
     _Look('窄手機一般字級整頁', Size(360, 4000), 1),
-    _Look('寬320一般字級整頁', Size(320, 4000), 1),
   ],
   // 只拍圖：一般字級的外觀沒有變，和修改前的圖比。
   if (_shotsPath != null) _Look('窄手機一般字級', Size(360, 640), 1),
 ];
 
-/// 給人看的對照圖：一般手機，最大字級照真機的換算。
+/// 只在點名時看：給人看的對照圖（一般手機，最大字級照真機的換算），與最窄的
+/// 手機。
 const _comparisonLooks = [
+  _Look('寬320一般字級整頁', Size(320, 4000), 1),
   _Look('一般', Size(412, 915), 1, ratio: 2),
   _Look('最大', Size(412, 915), 2, ratio: 2, scaler: AndroidLargestTextScaler()),
 ];

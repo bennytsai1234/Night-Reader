@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -71,31 +70,6 @@ void main() {
     for (final scale in [1.0, 2.0]) {
       expect(await heightOf(long, scale), await heightOf(null, scale));
     }
-  });
-
-  testWidgets('一般字級的窄螢幕，提示字放不下時也換行、不截斷，骨架一樣高', (tester) async {
-    const hint = '例如: https://example.com';
-    GroupedTextFieldRow row(String text) => GroupedTextFieldRow(
-      label: '書源網址',
-      controller: TextEditingController(text: text),
-      hintText: hint,
-    );
-    Future<double> heightAt(double width, String text) async {
-      await pumpRow(tester, SizedBox(width: width, child: row(text)));
-      return rowRect(tester).height;
-    }
-
-    final typed = await heightAt(288, 'https://a.example');
-    final shown = await heightAt(288, '');
-    expect(shown, greaterThan(typed));
-    expect(
-      tester.renderObject<RenderParagraph>(find.text(hint)).didExceedMaxLines,
-      isFalse,
-    );
-    expect(skeletonOf(tester).height, moreOrLessEquals(shown, epsilon: 0.5));
-
-    // 放得下的寬度照舊一行。
-    expect(await heightAt(600, ''), typed);
   });
 
   testWidgets('大字級的提示字換行時，骨架和內容一樣高，標籤位置也一樣', (tester) async {

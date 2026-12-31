@@ -73,8 +73,8 @@ class GroupedTextFieldRow extends StatelessWidget
   double _lineHeight(BuildContext context) =>
       GroupedItemShape.strutHeight(context, ' ', style: _textStyle(context));
 
-  /// 單行框的提示字一行放不下（字放大、螢幕窄）時最多換到幾行。
-  int? get _hintLines => _single ? 6 : null;
+  int? _hintLines(BuildContext context) =>
+      _single ? AppTextStyles.hintLines(context, 6) : null;
 
   /// 標籤照字排在左欄，輸入框見 [groupedTextFieldShape]。
   @override
@@ -97,7 +97,7 @@ class GroupedTextFieldRow extends StatelessWidget
       hintStyle: _hintStyle,
       maxLines: _maxLines,
       minLines: minLines,
-      hintMaxLines: _hintLines,
+      hintMaxLines: _hintLines(context),
     );
     // 同 build：標籤照單行框置中，提示字換行時框從原本的上緣往下長。
     final layout = _layout(
@@ -201,7 +201,7 @@ class GroupedTextFieldRow extends StatelessWidget
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final hintLines = _hintLines;
+    final hintLines = _hintLines(context);
     final decoration = InputDecoration(
       isDense: true,
       filled: false,
@@ -214,7 +214,7 @@ class GroupedTextFieldRow extends StatelessWidget
       errorMaxLines: 3,
       contentPadding: EdgeInsets.symmetric(vertical: _boxInset(context)),
       hintText: UiLanguageText.convertNullable(context, hintText),
-      // 換行時框跟著長高；填了字以後提示字不再占高度。
+      // 字放大到一行放不下時換行，框跟著長高。
       hintMaxLines: hintLines,
       maintainHintSize: hintLines == null,
       hintStyle: _hintStyle.copyWith(

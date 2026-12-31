@@ -199,6 +199,8 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
           option.label,
           style: name.style,
           width: name.width,
+          // 換成兩行時和內容一樣，兩行在格子裡置中。
+          textAlign: TextAlign.center,
         ),
     ];
     final cellWidths = [
@@ -578,7 +580,8 @@ class _HighlightColorRow extends StatelessWidget {
     }
     final fontSize = MediaQuery.textScalerOf(context)
         .scale(labelStyle.fontSize!);
-    final twoCharacters = fontSize * 2 + 1;
+    // 格子至少和色點一樣寬，比色點窄的名稱才對著色點置中。
+    final twoCharacters = math.max(_swatchSize, fontSize * 2 + 1);
     if (total(twoCharacters) <= room) {
       return (style: labelStyle, width: twoCharacters);
     }
@@ -644,7 +647,7 @@ class _HighlightColorRow extends StatelessWidget {
                     ConstrainedBox(
                       // 比色點窄的名稱對著色點置中。
                       constraints: BoxConstraints(
-                        minWidth: math.min(_swatchSize, labelWidth),
+                        minWidth: _swatchSize,
                         maxWidth: labelWidth,
                       ),
                       child: UiText(
