@@ -62,7 +62,7 @@ python3 -B tool/check_apk.py --apk 新版.apk --previous 前版.apk
 
 - 本機驗收會讀寫暫存書庫，從空書架改偏好、匯入 TXT、翻到第二章，經過舊資料結構升級與重開，再檢查進度、正文與錯誤紀錄。原生視窗另在 Android API 24、32、33、37 的函式庫上驗證。另有規則逾時與續跑檢查。
 - 安裝檔檢查可單獨執行，也可把相同參數交給 `tool/test-local.sh`。指定前版時，會核對兩份 APK 的簽署者與版本順序。只接受相同的一組簽署者，同版本號可以覆蓋。這些檢查不會安裝 App，無法判斷特定系統的安裝提示、原生啟動或螢幕實際顯示時間。
-- `flutter analyze` 與 `dart format` 要乾淨。CI 在 PR 上跑受影響的測試、推上 `beta` 時跑全部，僅改 Markdown 或 `docs/` 時略過。發正式版前跑完整範圍，並另核對上個正式版的更新條件。
+- `flutter analyze` 與 `dart format` 要乾淨。CI 在 PR 上跑受影響的測試，全部通過就自動合併；推上 `beta` 時跑全部，僅改 Markdown 或 `docs/` 時略過。發正式版前跑完整範圍，並另核對上個正式版的更新條件。
 
 **本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章金鑰時，release 會退回用 debug 金鑰簽，不能當正式版發。
 
