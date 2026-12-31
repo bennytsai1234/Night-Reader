@@ -761,13 +761,16 @@ void main() {
         testWidgets('$name：捲到中段再點看得見的篩選框，不改字就收鍵盤，結果一直是同一筆', (tester) async {
           final before = await run(
             tester,
-            2,
+            5,
             each: (before, h) => expect(
               shownRows(tester).keys.firstOrNull,
               before.first,
               reason: '鍵盤 $h',
             ),
           );
+          // 要真的在中段：開頭那筆已經捲掉，最後一筆還沒出現。
+          expect(before, isNot(contains(top)));
+          expect(before, isNot(contains(end)));
           expect(shownRows(tester).keys.first, before.first);
         });
 
