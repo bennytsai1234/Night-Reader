@@ -37,12 +37,6 @@ abstract final class ReaderDeviceChannel {
   );
   static const EventChannel _battery = EventChannel('night_reader/battery');
 
-  static Future<void> watchScroll(int downMillis) =>
-      _invokeIgnoringMissing('watchScroll', downMillis);
-
-  static Future<void> firstScroll(int startMicros) =>
-      _invokeIgnoringMissing('firstScroll', startMicros);
-
   /// 閱讀器開著時保持螢幕常亮；離開閱讀器時傳 false。
   static Future<void> setKeepScreenOn(bool on) =>
       _invokeIgnoringMissing('setKeepScreenOn', on);
