@@ -126,6 +126,7 @@ void main() {
   Future<BookDetailChangeSourceProvider> openSourceSheet(
     WidgetTester tester, {
     TextScaler? textScaler,
+    bool grouped = false,
   }) async {
     final provider = await tester.runAsync(() async {
       final sourceDao = BookSourceDao(db);
@@ -133,7 +134,8 @@ void main() {
         await sourceDao.upsert(
           BookSource(
             bookSourceUrl: 'https://s$i.example',
-            bookSourceName: '書源$i',
+            bookSourceName: grouped && i >= 6 ? '別站$i' : '書源$i',
+            bookSourceGroup: grouped ? (i == 0 ? '少量' : '一般') : null,
             customOrder: i,
           ),
         );
@@ -704,67 +706,161 @@ void main() {
       ),
     ]) {
       for (final (how, steps) in [('一次到位', 1), ('逐格升起', 18)]) {
-        testWidgets(
-          '${size.width.toInt()}×${size.height.toInt()}、$look字級、鍵盤$how：'
-          '捲到中段再點看得見的篩選框，不改字就收鍵盤，結果一直是同一筆',
-          (tester) async {
-            screen(tester, size);
-            final provider = await openSourceSheet(tester, textScaler: scaler);
-            // 測試的字型比較寬，狀態字換成好幾行會把結果擠出畫面。
-            provider
-              ..status = '完成'
-              ..applyFilter('');
-            await tester.pump();
-            // 捲到清單尾端，停穩。
-            for (var i = 0; i < 7; i++) {
-              await dragUp(tester, 80);
-            }
-            final first = shownRows(tester).keys.first;
-            expect(offset(tester), greaterThan(200));
-            expect(
-              visible(tester, find.byType(TextField), size.height),
-              isTrue,
-            );
-            await tester.tap(find.byType(TextField));
-            await tester.pump();
-            final rise = [for (var i = 1; i <= steps; i++) height * i / steps];
-            for (final heights in [
-              rise,
-              [...rise.reversed.skip(1), 0.0],
-            ]) {
-              await turn(
-                tester,
-                size,
-                heights,
-                each: (h) {
-                  expect(focused(tester), isTrue, reason: '鍵盤 $h');
-                  expect(
-                    visible(tester, find.byType(TextField), size.height - h),
-                    isTrue,
-                    reason: '鍵盤 $h',
-                  );
-                  expect(
-                    shownRows(tester).keys.firstOrNull,
-                    first,
-                    reason: '鍵盤 $h',
-                  );
-                },
-              );
-              expect(shownRows(tester).keys.firstOrNull, first);
-            }
+        /// 還沒捲時的第一筆、整份清單的最後一筆。
+        late int top;
+        late int end;
 
-            // 為了留在原地，最後一筆下面可能空著；往回捲再捲到底就貼齊。
-            final list = tester.getRect(find.byType(CustomScrollView));
-            await tester.dragFrom(list.center, const Offset(0, 200));
-            await tester.pumpAndSettle();
-            await dragUp(tester, 600);
-            await tester.pumpAndSettle();
-            final last = tester
-                .getRect(rowOf(shownRows(tester).keys.last))
-                .bottom;
-            expect(list.bottom - last, inInclusiveRange(0, 40));
-          },
+        /// 捲 [times] 次、點看得見的篩選框、開關鍵盤；[each] 看每一格。回傳點
+        /// 之前看得到的結果，由上往下。
+        Future<List<int>> run(
+          WidgetTester tester,
+          int times, {
+          required void Function(List<int> before, double height) each,
+        }) async {
+          screen(tester, size);
+          final provider = await openSourceSheet(tester, textScaler: scaler);
+          // 測試的字型比較寬，狀態字換成好幾行會把結果擠出畫面。
+          provider
+            ..status = '完成'
+            ..applyFilter('');
+          await tester.pump();
+          top = shownRows(tester).keys.first;
+          end = int.parse(
+            RegExp(r'\d+')
+                .firstMatch(provider.filteredResults.last.origin)![0]!,
+          );
+          for (var i = 0; i < times; i++) {
+            await dragUp(tester, 80);
+          }
+          final before = shownRows(tester).keys.toList();
+          expect(offset(tester), greaterThan(50));
+          expect(visible(tester, find.byType(TextField), size.height), isTrue);
+          await tester.tap(find.byType(TextField));
+          await tester.pump();
+          final rise = [for (var i = 1; i <= steps; i++) height * i / steps];
+          await turn(
+            tester,
+            size,
+            [...rise, ...rise.reversed.skip(1), 0],
+            each: (h) {
+              expect(focused(tester), isTrue, reason: '鍵盤 $h');
+              expect(
+                visible(tester, find.byType(TextField), size.height - h),
+                isTrue,
+                reason: '鍵盤 $h',
+              );
+              each(before, h);
+            },
+          );
+          return before;
+        }
+
+        final name =
+            '${size.width.toInt()}×${size.height.toInt()}、$look字級、鍵盤$how';
+
+        testWidgets('$name：捲到中段再點看得見的篩選框，不改字就收鍵盤，結果一直是同一筆', (tester) async {
+          final before = await run(
+            tester,
+            2,
+            each: (before, h) => expect(
+              shownRows(tester).keys.firstOrNull,
+              before.first,
+              reason: '鍵盤 $h',
+            ),
+          );
+          expect(shownRows(tester).keys.first, before.first);
+        });
+
+        testWidgets('$name：捲到尾端再點篩選框不跳回第一筆，收鍵盤後最後一筆貼齊底部', (tester) async {
+          await run(
+            tester,
+            16,
+            each: (_, h) => expect(
+              shownRows(tester).keys,
+              isNot(contains(top)),
+              reason: '鍵盤 $h',
+            ),
+          );
+          final list = tester.getRect(find.byType(CustomScrollView));
+          final last = rowOf(end);
+          expect(visible(tester, last, size.height), isTrue);
+          expect(
+            list.bottom - tester.getRect(last).bottom,
+            inInclusiveRange(0, 40),
+          );
+          await tester.tap(last);
+          await settle(tester, () => picked != null);
+          expect(picked, 'https://s$end.example');
+        });
+      }
+    }
+
+    for (final (size, height) in [
+      (portrait, 336.0),
+      (const Size(360, 720), 300.0),
+    ]) {
+      testWidgets('${size.width.toInt()}×${size.height.toInt()}：捲到底、打字、收鍵盤後'
+          '點只有一筆的分組，那一筆直接看得到、點得到', (tester) async {
+        screen(tester, size);
+        final provider = await openSourceSheet(tester, grouped: true);
+        for (var i = 0; i < 16; i++) {
+          await dragUp(tester, 80);
+        }
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        await turn(tester, size, [
+          for (var i = 1; i <= 16; i++) height * i / 16,
+        ]);
+        await tester.enterText(find.byType(TextField), '書源');
+        await tester.pumpAndSettle();
+        expect(provider.filteredResults, hasLength(6));
+        await turn(tester, size, [
+          for (var i = 15; i >= 0; i--) height * i / 16,
+        ]);
+        await tester.tap(find.textContaining('少量'));
+        await settle(
+          tester,
+          () => !provider.isSearching && provider.filteredResults.length == 1,
         );
+        await tester.pumpAndSettle();
+        expect(visible(tester, rowOf(0), size.height), isTrue);
+        await tester.tap(rowOf(0));
+        await settle(tester, () => picked != null);
+        expect(picked, 'https://s0.example');
+      });
+    }
+
+    for (final (size, height) in [
+      (const Size(720, 320), 230.0),
+      (const Size(800, 360), 280.0),
+    ]) {
+      for (final (text, count) in [('書源1', 1), ('沒有這個', 0)]) {
+        testWidgets('橫拿 ${size.width.toInt()}×${size.height.toInt()}：捲到底、篩到剩 '
+            '$count 筆、收鍵盤，結果或提示沒有被篩選框擋住', (tester) async {
+          screen(tester, size);
+          final provider = await openSourceSheet(tester);
+          for (var i = 0; i < 12; i++) {
+            await dragUp(tester, 80);
+          }
+          await tester.tap(find.byType(TextField));
+          await tester.pump();
+          await turn(tester, size, [
+            for (var i = 1; i <= 16; i++) height * i / 16,
+          ]);
+          await tester.enterText(find.byType(TextField), text);
+          await tester.pumpAndSettle();
+          expect(provider.filteredResults, hasLength(count));
+          await turn(tester, size, [
+            for (var i = 15; i >= 0; i--) height * i / 16,
+          ]);
+          await tester.pumpAndSettle();
+          final shown = count == 0 ? find.textContaining('沒有符合') : rowOf(1);
+          expect(
+            tester.getRect(shown).top,
+            greaterThanOrEqualTo(tester.getRect(find.byType(TextField)).bottom),
+          );
+          expect(shown.hitTestable(), findsOneWidget);
+        });
       }
     }
 
@@ -958,34 +1054,54 @@ void main() {
         });
       }
 
-      testWidgets('$name：按住書源時鍵盤逐格收起，清單不動，放開就換那個書源', (tester) async {
-        // 測試的字型比較寬，狀態字換成好幾行會把結果擠出畫面。
-        (await open(tester))
-          ..status = '完成'
-          ..applyFilter('');
-        await dragUp(tester, 530);
-        await tester.tap(find.byType(TextField));
-        await tester.pump();
-        await turn(tester, size, [
-          for (var i = 1; i <= 16; i++) height * i / 16,
-        ]);
-        final pressed = shownRows(tester).keys.last;
-        final point = tester
-            .getRect(rowOf(pressed))
-            .intersect(tester.getRect(find.byType(CustomScrollView)))
-            .center;
-        final kept = offset(tester);
-        final finger = await tester.startGesture(point);
-        await tester.pump(const Duration(milliseconds: 16));
-        expect(focused(tester), isFalse);
-        await turn(tester, size, [
-          for (var h = height; h > 0; h -= 2) h,
-          0,
-        ], each: (h) => expect(offset(tester), kept, reason: '鍵盤 $h'));
-        await finger.up();
-        await settle(tester, () => picked != null);
-        expect(picked, 'https://s$pressed.example');
-      });
+      for (final (where, times) in [('中段', 2), ('尾端', 16)]) {
+        testWidgets('$name：捲到$where，按住書源時鍵盤逐格收起，放開就換那個書源', (tester) async {
+          // 測試的字型比較寬，狀態字換成好幾行會把結果擠出畫面。
+          (await open(tester))
+            ..status = '完成'
+            ..applyFilter('');
+          for (var i = 0; i < times; i++) {
+            await dragUp(tester, 80);
+          }
+          await tester.tap(find.byType(TextField));
+          await tester.pump();
+          await turn(tester, size, [
+            for (var i = 1; i <= 16; i++) height * i / 16,
+          ]);
+          final list = find.byType(CustomScrollView);
+          final pressed = shownRows(tester).keys.last;
+          final point = tester
+              .getRect(rowOf(pressed))
+              .intersect(tester.getRect(list))
+              .center;
+          final kept = offset(tester);
+          final finger = await tester.startGesture(point);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(focused(tester), isFalse);
+          await turn(
+            tester,
+            size,
+            [for (var h = height; h > 0; h -= 2) h, 0],
+            each: (h) {
+              if (where == '中段') {
+                expect(offset(tester), kept, reason: '鍵盤 $h');
+                return;
+              }
+              // 清單變高就貼齊底部，上面多露出前面幾筆。
+              final last = shownRows(tester).keys.last;
+              expect(
+                tester.getRect(list).bottom -
+                    tester.getRect(rowOf(last)).bottom,
+                lessThanOrEqualTo(40),
+                reason: '鍵盤 $h',
+              );
+            },
+          );
+          await finger.up();
+          await settle(tester, () => picked != null);
+          expect(picked, 'https://s$pressed.example');
+        });
+      }
 
       testWidgets('$name：橫拿時拖過，轉回來接著看到的那一筆，收鍵盤也不拉回去', (tester) async {
         await open(tester);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -16,9 +17,9 @@ typedef _Spot = ({double pixels, double above});
 ///
 /// - **只有畫面大小或字級改變時才換位置**：讀者沒捲過就回到自動捲動之前的
 ///   地方，捲過就從現在的地方接著同一筆結果。
-/// - 鍵盤升降不往回移。正在輸入、手指沒按著清單，篩選框會被鍵盤遮住時才往前
-///   捲到露出來。直拿開著鍵盤轉成橫拿，鍵盤反而變矮，輸入框不會自己捲到游標
-///   （它只在鍵盤變高時捲）。
+/// - 鍵盤升降不往回移，只有捲在尾端時收鍵盤、清單變高，照平常貼齊底部。
+///   正在輸入、手指沒按著清單，篩選框會被鍵盤遮住時才往前捲到露出來。直拿開著
+///   鍵盤轉成橫拿，鍵盤反而變矮，輸入框不會自己捲到游標（它只在鍵盤變高時捲）。
 ///
 /// 都在排版的同一格算好（[ScrollPosition.applyContentDimensions]），不會先畫
 /// 一格錯的位置。
@@ -41,10 +42,6 @@ class ChangeSourceScrollController extends ScrollController {
 
   /// 上一次排的 [_Spot.above]，篩選框不在清單裡就是 0。
   double _above = 0;
-
-  /// 捲到清單尾端時鍵盤收起、清單變高，為了留在原地，最後一筆下面空出多少；
-  /// 往回捲多少就少多少。
-  double _slack = 0;
 
   /// 自動捲動之前在哪裡；讀者一捲動就作廢。
   _Spot? _origin;
@@ -120,24 +117,21 @@ class _ChangeSourcePosition extends ScrollPositionWithSingleContext {
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
-    final target = _settle(maxScrollExtent);
+    final target = clampDouble(_settle(), minScrollExtent, maxScrollExtent);
     if (target != pixels) {
       correctBy(target - pixels);
       return false;
     }
-    return super.applyContentDimensions(
-      minScrollExtent,
-      maxScrollExtent + controller._slack,
-    );
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
   }
 
-  /// 清單剛排好、最多捲到 [end]，該捲到哪裡。
-  double _settle(double end) {
+  /// 清單剛排好，該捲到哪裡。
+  double _settle() {
     final c = controller;
     final here = _here;
     final resized = c.screen != c._screen;
     final changed = resized || c.compact != c._compact;
-    final grown = viewportDimension - c._viewport;
+    final shrunk = viewportDimension < c._viewport;
     c._screen = c.screen;
     c._compact = c.compact;
     c._viewport = viewportDimension;
@@ -154,20 +148,9 @@ class _ChangeSourcePosition extends ScrollPositionWithSingleContext {
           ? 0
           : math.max(0, from.pixels - from.above + c._above);
     }
-    if (c.compact &&
-        (changed || grown < 0) &&
-        c.keyboard &&
-        _typing &&
-        !_held) {
+    if (c.compact && (changed || shrunk) && c.keyboard && _typing && !_held) {
       target = math.max(target, _fieldVisibleFrom);
     }
-    final over = math.max(0.0, target - end);
-    if (!changed && grown == 0) {
-      c._slack = math.min(over, c._slack);
-    } else {
-      c._slack = resized ? 0 : over;
-    }
-    target = math.min(target, end + c._slack);
     if (target != pixels) c._origin ??= here;
     return target;
   }
