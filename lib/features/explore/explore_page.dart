@@ -24,6 +24,7 @@ import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
@@ -825,44 +826,50 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
             ),
           ),
         ),
-        KeyedSubtree(
-          key: _kindsKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
-          child: _KindsReveal(
-            open: isExpanded && !isLoadingKinds,
-            snap: source.bookSourceUrl == _snapCollapseUrl,
-            progress: motion?.progress,
-            // 有分類時等分類的第一屏建好、量好才開始（見 [_buildKindTags]）。
-            onReady: motion == null || kinds.isNotEmpty
-                ? null
-                : () => _startExpansionMotion(motion),
-            child: isExpanded && !isLoadingKinds
-                ? Padding(
-                    // 左右和書源名、箭頭同一條線；上下同一般列的內距（上面
-                    // 那一段在書源列裡）。
-                    padding: const EdgeInsets.fromLTRB(
-                      AppGrouped.rowPadding,
-                      0,
-                      AppGrouped.rowPadding,
-                      AppSpacing.md,
-                    ),
-                    child: kinds.isEmpty
-                        ? UiText(
-                            '沒有分類',
-                            style: AppTextStyles.bodySm.copyWith(
-                              color: AppChrome.of(context).sectionText,
+        // 第一列分類往上多接的點擊範圍：書源列讓出這一截還有 44。
+        HitSlop(
+          inflate: const EdgeInsets.only(
+            top: LazyLegadoExploreKindFlow.topSlop,
+          ),
+          child: KeyedSubtree(
+            key: _kindsKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
+            child: _KindsReveal(
+              open: isExpanded && !isLoadingKinds,
+              snap: source.bookSourceUrl == _snapCollapseUrl,
+              progress: motion?.progress,
+              // 有分類時等分類的第一屏建好、量好才開始（見 [_buildKindTags]）。
+              onReady: motion == null || kinds.isNotEmpty
+                  ? null
+                  : () => _startExpansionMotion(motion),
+              child: isExpanded && !isLoadingKinds
+                  ? Padding(
+                      // 左右和書源名、箭頭同一條線；上下同一般列的內距（上面
+                      // 那一段在書源列裡）。
+                      padding: const EdgeInsets.fromLTRB(
+                        AppGrouped.rowPadding,
+                        0,
+                        AppGrouped.rowPadding,
+                        AppSpacing.md,
+                      ),
+                      child: kinds.isEmpty
+                          ? UiText(
+                              '沒有分類',
+                              style: AppTextStyles.bodySm.copyWith(
+                                color: AppChrome.of(context).sectionText,
+                              ),
+                            )
+                          : _buildKindTags(
+                              context,
+                              source,
+                              kinds: kinds,
+                              revealProgress: motion?.progress,
+                              onReady: motion == null
+                                  ? null
+                                  : () => _startExpansionMotion(motion),
                             ),
-                          )
-                        : _buildKindTags(
-                            context,
-                            source,
-                            kinds: kinds,
-                            revealProgress: motion?.progress,
-                            onReady: motion == null
-                                ? null
-                                : () => _startExpansionMotion(motion),
-                          ),
-                  )
-                : null,
+                    )
+                  : null,
+            ),
           ),
         ),
       ],
@@ -880,18 +887,24 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   }) {
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
-    return LazyLegadoExploreKindFlow(
-      kinds: kinds,
-      scrollController: _scrollController,
-      revealProgress: revealProgress,
-      onReady: onReady,
-      layouts: _kindLayouts,
-      layoutKey: source.bookSourceUrl,
-      tint: chrome.groupedBackground,
-      errorColor: error,
-      measureLabelWidth: (label) => _measureKindLabelWidth(context, label),
-      onError: _showKindError,
-      onOpen: (kind) => _navigateToExploreShow(source, kind),
+    // 最後一列往下多接的點擊範圍在底下的內距裡。
+    return HitSlop(
+      inflate: const EdgeInsets.only(
+        bottom: LazyLegadoExploreKindFlow.bottomSlop,
+      ),
+      child: LazyLegadoExploreKindFlow(
+        kinds: kinds,
+        scrollController: _scrollController,
+        revealProgress: revealProgress,
+        onReady: onReady,
+        layouts: _kindLayouts,
+        layoutKey: source.bookSourceUrl,
+        tint: chrome.groupedBackground,
+        errorColor: error,
+        measureLabelWidth: (label) => _measureKindLabelWidth(context, label),
+        onError: _showKindError,
+        onOpen: (kind) => _navigateToExploreShow(source, kind),
+      ),
     );
   }
 
