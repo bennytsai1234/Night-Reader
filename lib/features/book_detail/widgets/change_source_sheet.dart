@@ -274,9 +274,77 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
   /// 篩選框在固定位置與清單裡之間搬動時帶著輸入焦點。
   final _filterKey = GlobalKey();
 
+  final ScrollController _scroll = ScrollController();
+
+  /// 上一次是不是矮的版面，和那時面板最高到哪裡。
+  bool _compact = false;
+  double _room = double.infinity;
+
+  /// 換成矮的版面時，為了露出篩選框往下捲了多少；換回來時扣掉。
+  double _revealed = 0;
+
+  /// 面板佔螢幕高度的比例。
+  static const double _heightFactor = 0.75;
+
+  /// 固定在清單上方的那幾塊加一點結果要多高：一般字級 320，字放大時跟著
+  /// 長（最大字級約多 165）。
+  static double _neededOf(BuildContext context) {
+    final size = AppTextStyles.bodySm.fontSize!;
+    final scale = MediaQuery.textScalerOf(context).scale(size) / size;
+    return 320 + 165 * math.max(0, scale - 1);
+  }
+
+  /// 開著鍵盤時版面換了、或面板變矮，讓篩選框留在看得到的地方。
+  ///
+  /// 直拿開著鍵盤轉成橫拿：頁首改和結果一起捲、佔在篩選框上面，鍵盤反而變矮，
+  /// 輸入框不會自己捲到游標（它只在鍵盤變高時捲）。
+  void _followLayout({
+    required bool compact,
+    required double room,
+    required bool keyboard,
+  }) {
+    // 還沒有清單、或剛從借源的目錄回來：清單從頭開始。
+    if (!_scroll.hasClients) {
+      _compact = false;
+      _revealed = 0;
+    }
+    if (_compact && !compact) {
+      // 頁首不在清單裡了：為它捲的那一截還回去，結果停在原本的位置。
+      final position = _scroll.position;
+      position.correctPixels(math.max(0, position.pixels - _revealed));
+      _revealed = 0;
+    }
+    final covers = keyboard && compact && (!_compact || room < _room);
+    _compact = compact;
+    _room = room;
+    if (!covers) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final field = _filterKey.currentContext;
+      if (!mounted || !_compact || field == null || !field.mounted) return;
+      final before = _scroll.offset;
+      unawaited(
+        Scrollable.ensureVisible(
+          field,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ),
+      );
+      if (_scroll.offset > before) {
+        // 多捲一點，篩選框不貼著鍵盤。
+        _scroll.jumpTo(
+          math.min(
+            _scroll.position.maxScrollExtent,
+            _scroll.offset + AppSpacing.xs,
+          ),
+        );
+      }
+      _revealed += _scroll.offset - before;
+    });
+  }
+
   @override
   void dispose() {
     _borrowing?.cancel();
+    _scroll.dispose();
     _filterController.dispose();
     super.dispose();
   }
@@ -309,15 +377,25 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
   ) {
     final chrome = AppChrome.of(context);
     final media = MediaQuery.of(context);
-    final compact = AppBottomSheet.isCompact(media);
+    final compact = AppBottomSheet.isCompact(
+      media,
+      needed: _neededOf(context),
+      maxHeightFactor: _heightFactor,
+    );
+    final height = compact
+        ? math.min(
+            media.size.height * _heightFactor,
+            AppBottomSheet.compactMaxHeight(context),
+          )
+        : media.size.height * _heightFactor;
+    _followLayout(
+      compact: compact,
+      room: height,
+      keyboard: media.viewInsets.bottom > 0,
+    );
     final header = _buildHeader(provider);
     return Container(
-      height: compact
-          ? math.min(
-              media.size.height * 0.75,
-              AppBottomSheet.compactMaxHeight(context),
-            )
-          : media.size.height * 0.75,
+      height: height,
       decoration: BoxDecoration(
         color: chrome.groupedBackground,
         borderRadius: AppRadius.topSheetXl,
@@ -326,7 +404,8 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 矮的面板（手機橫拿）把頁首到狀態列放進清單，和結果一起捲。
+          // 矮的面板（手機橫拿、小手機字放到最大）把頁首到狀態列放進清單，
+          // 和結果一起捲。
           if (!compact || firstFrameHidden) header,
           // 面板還在畫面外的那一格先建頁首，其餘下一格補（ADR 0037 策略一）。
           if (!firstFrameHidden) ...[
@@ -343,14 +422,15 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
             ],
             Expanded(
               child: CustomScrollView(
+                controller: _scroll,
                 slivers: [
                   if (compact) ...[
                     SliverToBoxAdapter(child: header),
                     SliverToBoxAdapter(
                       child: BookDetailChangeSourceGroupBar(provider: provider),
                     ),
-                    // 篩選框停在最上面，結果捲上去也看得到；上下留的空白讓
-                    // 它點得到的範圍有 44 高。
+                    // 篩選框停在最上面，結果捲上去也看得到；點擊範圍用上下
+                    // 留的空白補到 44 高。
                     PinnedHeaderSliver(
                       child: ColoredBox(
                         color: chrome.groupedBackground,
@@ -358,10 +438,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             const SizedBox(height: AppSpacing.sm),
-                            BookDetailChangeSourceFilterField(
-                              key: _filterKey,
-                              provider: provider,
-                              controller: _filterController,
+                            HitSlop.toMinSize(
+                              const Size(0, AppGlass.buttonSize),
+                              child: BookDetailChangeSourceFilterField(
+                                key: _filterKey,
+                                provider: provider,
+                                controller: _filterController,
+                              ),
                             ),
                             _progressGap(),
                           ],

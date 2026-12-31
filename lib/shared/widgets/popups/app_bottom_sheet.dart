@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -76,10 +78,19 @@ class AppBottomSheet extends StatelessWidget {
   /// 結果一起捲，只留輸入框。
   ///
   /// 矮的畫面（手機橫拿）不論鍵盤開沒開都算，拖結果收起鍵盤時版面不會在
-  /// 手指下換掉；直拿只有鍵盤上方剩不到固定部分加一點結果時才算。
-  static bool isCompact(MediaQueryData media) =>
+  /// 手指下換掉；直拿只有面板的高度不到 [needed]（固定部分加一點結果）時
+  /// 才算。[maxHeightFactor] 是面板最高佔螢幕的比例。
+  static bool isCompact(
+    MediaQueryData media, {
+    double needed = 320,
+    double maxHeightFactor = 1,
+  }) =>
       media.size.height < 480 ||
-      media.size.height - media.viewInsets.bottom < 320;
+      math.min(
+            media.size.height * maxHeightFactor,
+            media.size.height - media.viewInsets.bottom,
+          ) <
+          needed;
 
   /// 放不下的面板最高到哪裡：鍵盤上方、狀態列下面，輸入框才不會被系統列
   /// 蓋住。面板路由把上方的系統區從 [MediaQuery] 拿掉了，直接問畫面。

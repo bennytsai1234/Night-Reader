@@ -31,9 +31,10 @@ import '../../support/chinese_dictionary.dart';
 import '../../support/cover_site.dart';
 import '../../support/opener.dart';
 import '../../support/picture_bytes.dart';
+import '../../support/tap_reach.dart';
 import 'change_source_sites.dart';
 
-/// 手機橫拿叫出鍵盤時，換源與換封面仍看得到輸入框、捲得到結果。
+/// 手機橫拿或字放到最大時叫出鍵盤，換源與換封面仍看得到輸入框、捲得到結果。
 
 const _count = 8;
 
@@ -227,7 +228,7 @@ void main() {
     for (var i = 0; i < 60 && !reached(); i++) {
       final list = tester.getRect(find.byType(CustomScrollView));
       await tester.dragFrom(
-        Offset(422, math.min(list.bottom, bottom) - 8),
+        Offset(list.center.dx, math.min(list.bottom, bottom) - 8),
         const Offset(0, -60),
       );
       await tester.pump(const Duration(milliseconds: 300));
@@ -278,11 +279,77 @@ void main() {
     }
   }
 
+  for (final height in [200.0, 230.0]) {
+    for (final (name, open) in [
+      ('換源', openSourceSheet),
+      ('換封面', openCoverSheet),
+    ]) {
+      testWidgets('$name：直拿開著鍵盤轉橫拿、鍵盤 $height 時輸入框不被遮，轉回直拿清單還在開頭', (
+        tester,
+      ) async {
+        screen(tester, const Size(390, 844));
+        await open(tester);
+        final field = find.byType(TextField);
+        await tester.tap(field, warnIfMissed: false);
+        await tester.pump();
+        await keyboard(tester, 336);
+        final list = find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+
+        tester.view.physicalSize = const Size(844, 390);
+        await keyboard(tester, height);
+        expect(tester.takeException(), isNull);
+        expect(visible(tester, field, 390 - height), isTrue);
+        final editable = tester.widget<EditableText>(find.byType(EditableText));
+        expect(editable.focusNode.hasFocus, isTrue);
+
+        tester.view.physicalSize = const Size(390, 844);
+        await keyboard(tester, 336);
+        expect(visible(tester, field, 844 - 336), isTrue);
+        expect(tester.state<ScrollableState>(list).position.pixels, 0);
+      });
+    }
+  }
+
+  for (final (name, open, last) in [
+    ('換源', openSourceSheet, lastSource),
+    ('換封面', openCoverSheet, lastCover),
+  ]) {
+    for (final height in [300.0, 0.0]) {
+      testWidgets('$name：小手機、最大字級、鍵盤 $height 時捲得到結果', (tester) async {
+        screen(tester, const Size(360, 640));
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester);
+        final field = find.byType(TextField);
+        await tester.tap(field, warnIfMissed: false);
+        await tester.pump();
+        await keyboard(tester, height);
+        final bottom = 640 - height;
+
+        expect(tester.takeException(), isNull);
+        expect(visible(tester, field, bottom), isTrue);
+        await scrollTo(tester, last, bottom);
+        expect(tester.takeException(), isNull);
+        expect(visible(tester, field, bottom), isTrue);
+      });
+    }
+  }
+
   testWidgets('換源：橫拿沒開鍵盤時也捲得到結果', (tester) async {
     screen(tester, const Size(844, 390));
     await openSourceSheet(tester);
     await scrollTo(tester, lastSource, 390);
-    expect(visible(tester, find.byType(TextField), 390), isTrue);
+    final field = find.byType(TextField);
+    expect(visible(tester, field, 390), isTrue);
+    // 停在頂端的篩選框照樣有 44 高點得到。
+    final rect = tester.getRect(field);
+    final far = reach(tester, rect, field);
+    expect(far.top + rect.height + far.bottom, greaterThanOrEqualTo(43.5));
   });
 
   testWidgets('換封面：小手機直拿叫出鍵盤時版面照舊', (tester) async {
