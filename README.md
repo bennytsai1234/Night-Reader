@@ -66,7 +66,7 @@ python3 -B tool/check_apk.py --apk 新版.apk --previous 前版.apk
 
 **本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章金鑰時，release 會退回用 debug 金鑰簽，不能當正式版發。
 
-**分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上通過發版前完整檢查的提交，用來發正式版。
+**分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上升版號的提交，用來發正式版，完整檢查通過才發布。
 
 正式版本與測試版都可從 [GitHub Releases](https://github.com/bennytsai1234/Night-Reader/releases) 下載。建置設定見 [Android 發布流程](.github/workflows/android-release.yml)。
 

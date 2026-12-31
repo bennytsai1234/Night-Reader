@@ -20,7 +20,7 @@ on:
           - test
         default: beta
       heavy:
-        description: 跑重型測試，不發布（正式版發布時會自己跑，這裡供單獨檢查）
+        description: 加跑重型測試（正式版發布時會自己跑）。只想檢查、不發布時，channel 要選 test
         type: boolean
         default: false
 
