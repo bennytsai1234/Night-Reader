@@ -237,8 +237,19 @@ class SourceImportService {
           .length,
       kept: written.kept,
       removed: written.removed,
-      merged: imported.isEmpty ? 0 : await mergeDuplicateSources(),
+      merged: imported.isEmpty ? 0 : await _mergeAfterImport(),
     );
+  }
+
+  /// 這時書源已經寫進去了：併重複書源出錯只記進日誌，不說成匯入失敗。沒併到的
+  /// 下次讀書源管理清單時再併。
+  Future<int> _mergeAfterImport() async {
+    try {
+      return await mergeDuplicateSources();
+    } catch (error, stackTrace) {
+      AppLog.e('匯入後併重複書源失敗', error: error, stackTrace: stackTrace);
+      return 0;
+    }
   }
 
   /// 預覽開著、排隊等寫入時這台可能已經改過：[chosen] 照這台現在的再比一次。
