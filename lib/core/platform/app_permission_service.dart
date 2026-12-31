@@ -1,12 +1,11 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:night_reader/core/app_lock/app_lock.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 enum AppPermissionStatusTone { ok, attention, blocked, neutral }
 
-enum AppPermissionTarget { notification, photos }
+enum AppPermissionTarget { notification }
 
 enum AppPermissionState {
   denied,
@@ -26,10 +25,6 @@ abstract interface class AppPermissionGateway {
 }
 
 typedef AppPermissionPlatformPredicate = bool Function();
-
-/// iPhone 的 Face ID 能不能給夜讀用：`none`（這台不是 Face ID）、
-/// `available`、`denied`（使用者不讓夜讀用）、`notEnrolled`（還沒設定）。
-typedef FaceIdStatusReader = Future<String?> Function();
 
 /// 點權限列時要做的事；權限已可用或不適用時沒有動作。
 enum AppPermissionAction { request, openSettings }
@@ -60,72 +55,41 @@ class AppPermissionService {
   AppPermissionService({
     AppPermissionGateway? gateway,
     AppPermissionPlatformPredicate? isAndroid,
-    AppPermissionPlatformPredicate? isIOS,
-    FaceIdStatusReader? faceIdStatus,
   }) : _gateway = gateway ?? const _PermissionHandlerGateway(),
-       _isAndroid = isAndroid ?? _isAndroidPlatform,
-       _isIOS = isIOS ?? _isIOSPlatform,
-       _faceIdStatus = faceIdStatus ?? _readFaceIdStatus;
+       _isAndroid = isAndroid ?? _isAndroidPlatform;
 
   final AppPermissionGateway _gateway;
   final AppPermissionPlatformPredicate _isAndroid;
-  final AppPermissionPlatformPredicate _isIOS;
-  final FaceIdStatusReader _faceIdStatus;
 
   /// 權限尚未查完時仍能知道固定的列結構；狀態文字拿到後才換成真值。
-  /// 與 [loadSnapshot] 使用相同的列順序和平台分支。
+  /// 與 [loadSnapshot] 使用相同的列順序。
   AppPermissionSnapshot loadingSnapshot() => _snapshot(
     AppPermissionItem(
       title: '通知',
-      status: _isAndroid() || _isIOS() ? '讀取中…' : '不適用',
+      status: _isAndroid() ? '讀取中…' : '不適用',
       tone: AppPermissionStatusTone.neutral,
     ),
-    AppPermissionItem(
-      title: '相簿',
-      status: _isIOS() ? '讀取中…' : '不需授權',
-      tone: AppPermissionStatusTone.neutral,
-    ),
-    _isIOS()
-        ? const AppPermissionItem(
-            title: 'Face ID',
-            status: '讀取中…',
-            tone: AppPermissionStatusTone.neutral,
-          )
-        : null,
   );
 
-  Future<AppPermissionSnapshot> loadSnapshot() async => _snapshot(
-    await _notificationItem(),
-    await _photoLibraryItem(),
-    _isIOS() ? await _faceIdItem() : null,
-  );
+  Future<AppPermissionSnapshot> loadSnapshot() async =>
+      _snapshot(await _notificationItem());
 
-  /// 等待中與完成後的列由同一處組裝，不會因新增權限讓兩邊列數分岔。Face ID
-  /// 只有 iPhone 有（「離開時」選了會解鎖的選項，ADR 0083；Android 的辨識不用詢問）。
-  AppPermissionSnapshot _snapshot(
-    AppPermissionItem notification,
-    AppPermissionItem photos,
-    AppPermissionItem? faceId,
-  ) => AppPermissionSnapshot(
-    items: [
-      notification,
-      photos,
-      ?faceId,
-      _filePickerItem(),
-      _allFilesItem(),
-      _backgroundAudioItem(),
-    ],
-  );
+  /// 等待中與完成後的列由同一處組裝，不會因新增權限讓兩邊列數分岔。
+  AppPermissionSnapshot _snapshot(AppPermissionItem notification) =>
+      AppPermissionSnapshot(
+        items: [
+          notification,
+          _photoLibraryItem(),
+          _filePickerItem(),
+          _allFilesItem(),
+          _backgroundAudioItem(),
+        ],
+      );
 
   /// 通知權限：朗讀的播放控制與背景工作的進度（ADR 0058）都要；第一次用到時才問。
   Future<bool> requestNotification() async {
-    if (!_isAndroid() && !_isIOS()) return true;
+    if (!_isAndroid()) return true;
     return request(AppPermissionTarget.notification);
-  }
-
-  Future<bool> requestPhotoLibraryIfNeeded() async {
-    if (!_isIOS()) return true;
-    return request(AppPermissionTarget.photos);
   }
 
   /// 系統設定是夜讀自己打開的，回來不算離開（ADR 0083）；Android 的
@@ -138,7 +102,7 @@ class AppPermissionService {
   }
 
   Future<AppPermissionItem> _notificationItem() async {
-    if (!_isAndroid() && !_isIOS()) {
+    if (!_isAndroid()) {
       return const AppPermissionItem(
         title: '通知',
         status: '不適用',
@@ -156,55 +120,12 @@ class AppPermissionService {
     );
   }
 
-  Future<AppPermissionItem> _photoLibraryItem() async {
-    if (!_isIOS()) {
-      return const AppPermissionItem(
-        title: '相簿',
-        status: '不需授權',
-        tone: AppPermissionStatusTone.ok,
-      );
-    }
-
-    final status = await _gateway.status(AppPermissionTarget.photos);
-    return AppPermissionItem(
+  AppPermissionItem _photoLibraryItem() {
+    return const AppPermissionItem(
       title: '相簿',
-      status: _statusLabel(status),
-      tone: _statusTone(status),
-      target: AppPermissionTarget.photos,
-      action: _actionFor(status),
+      status: '不需授權',
+      tone: AppPermissionStatusTone.ok,
     );
-  }
-
-  Future<AppPermissionItem> _faceIdItem() async {
-    String? status;
-    try {
-      status = await _faceIdStatus();
-    } catch (_) {
-      status = null;
-    }
-    return switch (status) {
-      'available' => const AppPermissionItem(
-        title: 'Face ID',
-        status: '可用',
-        tone: AppPermissionStatusTone.ok,
-      ),
-      'denied' => const AppPermissionItem(
-        title: 'Face ID',
-        status: '未允許',
-        tone: AppPermissionStatusTone.blocked,
-        action: AppPermissionAction.openSettings,
-      ),
-      'notEnrolled' => const AppPermissionItem(
-        title: 'Face ID',
-        status: '未設定',
-        tone: AppPermissionStatusTone.neutral,
-      ),
-      _ => const AppPermissionItem(
-        title: 'Face ID',
-        status: '不適用',
-        tone: AppPermissionStatusTone.neutral,
-      ),
-    };
   }
 
   AppPermissionItem _filePickerItem() {
@@ -224,13 +145,6 @@ class AppPermissionService {
   }
 
   AppPermissionItem _backgroundAudioItem() {
-    if (_isIOS()) {
-      return const AppPermissionItem(
-        title: '背景音訊',
-        status: '已配置',
-        tone: AppPermissionStatusTone.ok,
-      );
-    }
     if (_isAndroid()) {
       return const AppPermissionItem(
         title: '前台媒體服務',
@@ -295,12 +209,6 @@ class AppPermissionService {
 
 bool _isAndroidPlatform() => Platform.isAndroid;
 
-bool _isIOSPlatform() => Platform.isIOS;
-
-Future<String?> _readFaceIdStatus() =>
-    const MethodChannel('night_reader/app_lock')
-        .invokeMethod<String>('faceIdStatus');
-
 class _PermissionHandlerGateway implements AppPermissionGateway {
   const _PermissionHandlerGateway();
 
@@ -320,7 +228,6 @@ class _PermissionHandlerGateway implements AppPermissionGateway {
   Permission _permission(AppPermissionTarget target) {
     return switch (target) {
       AppPermissionTarget.notification => Permission.notification,
-      AppPermissionTarget.photos => Permission.photos,
     };
   }
 

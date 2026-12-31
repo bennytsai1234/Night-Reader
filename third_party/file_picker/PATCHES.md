@@ -6,7 +6,7 @@
 - Archive: <https://pub.dev/api/archives/file_picker-11.0.3.tar.gz>
 - SHA-256: `29cc1fdb20613876cc7afc529738c1c0f11a9ca159b010edad0c566ac330847e`
 - License: MIT; the upstream `LICENSE` file is retained unchanged.
-- Local version: `11.0.3+nightreader.3`
+- Local version: `11.0.3+nightreader.4`
 
 The imported files are an exact subset of the upstream archive before the
 patches below are applied.
@@ -47,10 +47,10 @@ patches below are applied.
   `flutter_web_plugins`.
 - Dart sources follow Night Reader's `flutter_lints` and `dart format` rules.
 
-### Patch `nightreader.3`: iOS restored
+### Patch `nightreader.4`: Android only again
 
-- Restored the upstream 11.0.3 iOS implementation (`ios/`, CocoaPods and Swift
-  Package Manager manifests) and its plugin registration, unchanged.
+- Night Reader no longer ships an iPhone build. The iOS implementation restored
+  in `nightreader.3` is gone.
 
 ## Maintenance
 

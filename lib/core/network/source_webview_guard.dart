@@ -24,7 +24,7 @@ Future<void> blockLocalFiles(WebViewController controller) async {
 /// null，不開時是原因。一開始載入的網址、主頁框的跳轉與轉址都問這裡：
 ///
 /// - 主頁框只開網站的網址（[isWebPageUrl]，ADR 0088），`about:` 除外；頁面
-///   裡的框架（iOS 會回報）照網頁自己的規則。
+///   裡的框架照網頁自己的規則。
 /// - 不准連區域網路的書源（[policy]）連本機與區域網路的位址都不開，框架
 ///   也一樣（ADR 0089）。網頁裡的程式自己發的請求、圖片這類不經過這裡，
 ///   WebView 連線時也會再查一次 DNS，這兩個擋不到。

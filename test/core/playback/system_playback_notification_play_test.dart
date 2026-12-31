@@ -92,7 +92,7 @@ void main() {
     final actions = [for (final control in state.controls) control.action];
     expect(actions, isNot(contains(MediaActionMessage.play)));
     expect(actions, contains(MediaActionMessage.playPause));
-    // iPhone 的鎖定畫面照動作開放播放指令，暫停中照舊開著。
+    // 系統另外開放的播放指令，暫停中照舊開著。
     expect(state.systemActions, contains(MediaActionMessage.play));
 
     await platform.callbacks.click(

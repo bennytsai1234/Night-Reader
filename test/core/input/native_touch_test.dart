@@ -9,23 +9,10 @@ final class _Binding extends AutomatedTestWidgetsFlutterBinding
     with NativeTouchBinding {
   int frames = 0;
 
-  /// 畫面的時鐘比觸控的快多少（iPhone 睡眠過後）。
-  Duration slept = Duration.zero;
-
-  @override
-  int touchTime(int start) {
-    final now = clock.now().microsecondsSinceEpoch;
-    return appleTouchTime(
-      start,
-      awake: now,
-      sinceBoot: now + slept.inMicroseconds,
-    );
-  }
-
   @override
   void handleBeginFrame(Duration? rawTimeStamp) {
     frames++;
-    super.handleBeginFrame(rawTimeStamp == null ? null : rawTimeStamp + slept);
+    super.handleBeginFrame(rawTimeStamp);
   }
 }
 
@@ -155,21 +142,6 @@ void main() {
     });
   });
 
-  group('iPhone 的一格開始時刻換成觸控的時鐘', () {
-    test('扣掉手機睡眠的時間', () {
-      expect(appleTouchTime(9000500, awake: 1000, sinceBoot: 9001000), 500);
-    });
-
-    test('螢幕實際只有 60 Hz、回報 120 Hz 時，不超過現在', () {
-      // 這一格從 1000000 開始，16.7 毫秒後顯示，剛開始畫 0.3 毫秒。
-      const start = 1000000 + 16667 - 8333;
-      expect(
-        appleTouchTime(start, awake: 1000300, sinceBoot: 1000300),
-        1000300,
-      );
-    });
-  });
-
   group('接上捲動', () {
     late ScrollController controller;
     late TestPointer finger;
@@ -237,27 +209,6 @@ void main() {
       binding.handlePointerEvent(finger.cancel(timeStamp: now()));
       await tester.pumpAndSettle();
     });
-
-    testWidgets('手機睡眠過後，畫面與觸控的時鐘差很多也一樣跟手', (tester) async {
-      Future<List<double>> run(Duration slept) async {
-        binding.slept = slept;
-        addTearDown(() => binding.slept = Duration.zero);
-        await open(tester);
-        final path = <double>[];
-        // 快慢不一，取到不同時刻的結果才分得出來。
-        for (var i = 0; i < 40; i++) {
-          await drag(tester, 1, i % 5 + 2);
-          path.add(controller.offset);
-        }
-        binding.handlePointerEvent(finger.cancel(timeStamp: now()));
-        await tester.pumpAndSettle();
-        await tester.pumpWidget(const SizedBox());
-        return path;
-      }
-
-      final awake = await run(Duration.zero);
-      expect(await run(const Duration(hours: 9)), awake);
-    }, variant: TargetPlatformVariant.mobile());
 
     testWidgets('停住再放開，不會自己滑出去', (tester) async {
       await open(tester);

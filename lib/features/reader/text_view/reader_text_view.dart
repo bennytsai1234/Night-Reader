@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, ValueListenable, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'package:night_reader/core/input/native_touch.dart';
@@ -1297,7 +1296,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
   }
 
   void _alignFirstScroll(ScrollUpdateNotification notification) {
-    if (defaultTargetPlatform != TargetPlatform.android) return;
     final start = NativeTouchBinding.samplingStart;
     final ratio = _documentIndex.pixelRatio;
     final delta = notification.scrollDelta;
@@ -1873,8 +1871,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
             ),
             child: Listener(
               onPointerDown: (event) {
-                if (defaultTargetPlatform == TargetPlatform.android &&
-                    event.kind == ui.PointerDeviceKind.touch &&
+                if (event.kind == ui.PointerDeviceKind.touch &&
                     !_veilHoldsText &&
                     !_isUserFlingInProgress()) {
                   unawaited(

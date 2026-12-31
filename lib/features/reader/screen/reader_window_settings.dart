@@ -65,9 +65,7 @@ class _ReaderWindowSettingsState extends State<ReaderWindowSettings> {
 
   _Window get _wanted => (
     keepScreenOn: widget.keepScreenOn,
-    backlight: ReaderDeviceChannel.supportsWindowBrightness
-        ? widget.backlight
-        : null,
+    backlight: widget.backlight,
     dim: widget.dim,
     orientation: widget.orientation,
   );

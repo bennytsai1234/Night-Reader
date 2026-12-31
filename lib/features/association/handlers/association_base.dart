@@ -51,9 +51,6 @@ abstract class AssociationBase {
   /// 100 個字（[sharedSearchQuery]）。空白的不開。
   Future<void> openSearchWithText(BuildContext context, String text);
 
-  /// 從外面打開的檔案（iPhone 的 `file://`）：照副檔名走本地書或書源匯入。
-  Future<void> handleOpenedFile(BuildContext context, String path);
-
   void dispose() {
     linkSubscription?.cancel();
     sharedMediaSubscription?.cancel();

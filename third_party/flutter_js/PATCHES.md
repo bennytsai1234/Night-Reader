@@ -3,7 +3,7 @@
 This directory is a controlled fork of [`flutter_js` 0.8.7](https://pub.dev/packages/flutter_js/versions/0.8.7), originally published from [`abner/flutter_js`](https://github.com/abner/flutter_js).
 
 - Upstream package version: `0.8.7`
-- Local package version: `0.8.7+nightreader.12`
+- Local package version: `0.8.7+nightreader.13`
 - Upstream package archive SHA-256: `046428059ac7bef71e305dc35fc24be933b684684a43e83eab7ebd0dc407ad85`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
@@ -49,26 +49,6 @@ The published 0.8.7 Android script applies the legacy Kotlin Android plugin and 
 
 Night Reader maintains this package in-tree and no longer tracks upstream.
 
-## Patch `nightreader.3`: JavaScriptCore on iOS
-
-- Restored the upstream JavaScriptCore runtime (`lib/javascriptcore/`) from the
-  `nightreader.1` tree. `getJavascriptRuntime()` returns
-  `JavascriptCoreRuntime` on iOS and `QuickJsRuntime2` everywhere else.
-- No iOS plugin is registered: the runtime opens the system
-  `JavaScriptCore.framework` over Dart FFI, so the upstream method-channel
-  Swift classes were not restored.
-- `analysis_options.yaml` again disables `library_prefixes` for the
-  JavaScriptCore bindings, which keep the C API names.
-- `JavascriptRuntime.dartValueOf` returns an evaluation result as Dart values
-  (string, number, bool, null, List, Map). QuickJS already stores them in
-  `rawResult`; `JavascriptCoreRuntime` keeps the native `JSValueRef` there
-  (promise handling needs it) and converts on request, objects via JSON.
-- `JavascriptCoreRuntime` dispatches the native `sendMessage` callback to the
-  runtime that owns the calling global context. Upstream kept one static
-  callback that every new runtime overwrote, so with several runtimes in an
-  isolate a message went to the last one created, even after it was disposed.
-  `dispose()` now unregisters the runtime and its channels.
-
 ## Patch `nightreader.6`: throwing a value that is not an Error
 
 - `QuickJsRuntime2.evaluate` wraps whatever the script threw in a `JSError`
@@ -97,7 +77,7 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   raised, `evaluate` on that runtime fails at once instead of starting.
 - The handler is a Dart callback that only reads the flag; it runs on the
   isolate that is evaluating, like the existing channel callback.
-- `JsInterruptFlag.supported` is false on iOS (JavaScriptCore), when the
+- `JsInterruptFlag.supported` is false when the
   library does not export `JS_SetInterruptHandler` (the Windows test bridge),
   and when the library cannot be loaded. The Android
   `fastdev-jsruntimes-quickjs` 0.3.6 library and the Linux test bridge export
@@ -129,8 +109,7 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   `InternalError: stack overflow`, which its own `try`/`catch` can catch.
 - `getJavascriptRuntime()` takes `stackSize` and `memoryLimit` and hands them
   to `QuickJsRuntime2`, so Night Reader sets these limits in one place
-  (`lib/core/engine/js/js_engine.dart`). iOS keeps using JavaScriptCore's own
-  limits.
+  (`lib/core/engine/js/js_engine.dart`).
 
 ## Patch `nightreader.10`: rule time and memory limits
 
@@ -158,7 +137,7 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   which piece of work it belongs to. The isolate running JS writes them;
   another isolate reads them even while the first is stuck inside a script and
   cannot send messages. Night Reader's main isolate uses it to replace a
-  book-source worker whose JavaScriptCore script cannot be interrupted (iOS).
+  book-source worker whose script cannot be interrupted.
   `stopBy` reads its cell once per call, so a script that ends during the read
   is reported as not running (null), never as a stop time of 0.
 - `setTimeout` is gone. Its callbacks ran from a Dart `Timer` after the
@@ -171,38 +150,13 @@ book-source worker, or the app's memory, indefinitely (#693). Night Reader sets
 the limits in `lib/core/engine/js/js_engine.dart` and
 `lib/core/engine/js/rule_js_budget.dart`.
 
-## Patch `nightreader.11`: JavaScriptCore rule time limit
-
-- `JSContextGroupSetExecutionTimeLimit` and
-  `JSContextGroupClearExecutionTimeLimit` from the private
-  `JSContextRefPrivate.h` are bound in `javascriptcore/binding/js_context_ref.dart`.
-  Both are optional, like QuickJS's `JS_SetMemoryLimit`: when the system library
-  does not export them, the limit is not set and the book-source worker watchdog
-  remains the only protection.
-- The terminate callback is always NULL, so JavaScriptCore stops the script
-  unconditionally at the limit and never calls into Dart from its watchdog
-  thread.
-- `JscExecutionTimeLimit` (`javascriptcore/jsc_execution_time_limit.dart`) keeps
-  the context group of every live `JavascriptCoreRuntime` in the isolate. Setting
-  the deadline applies the remaining time to all of them, clearing it removes the
-  limit, and `dispose` unregisters the group before releasing it. A zero
-  remaining time becomes 1 ms: JavaScriptCore schedules the watchdog on a
-  millisecond clock and a zero second limit is not guaranteed to fire.
-- `JavascriptCoreRuntime.evaluate` checks for the NULL result before touching the
-  value (passing NULL to `JSValueToStringCopy` crashes natively), clears the time
-  limit, and recognises JavaScriptCore's uncatchable `TerminationError` symbol.
-  That result is marked with `JsEvalResult.isTimeLimit`; rules that throw a
-  normal error keep the limit armed. Night Reader turns the marked result into
-  `RuleJsResourceLimitException(RuleJsLimit.time)` and rebuilds the runtime.
-- The time limit follows `JsDeadline`: it is set when a rule starts or resumes
-  after a wait, and cleared while the rule waits for the network or the user, so
-  a wall-clock watchdog does not fire while no script is running.
-
-Reason: on iPhone a rule with `while (true) {}` could not be interrupted
-(ADR 0087); the worker watchdog replaced the whole book-source isolate and the
-stuck isolate kept burning a CPU core until the app quit (#693).
-
 ## Patch `nightreader.12` — restore upstream fetch loading
 
 - Remove the background fetch override. Book-source rules run with XHR and fetch
   disabled. The XHR response regression test enables only the XHR extension.
+
+## Patch `nightreader.13`: QuickJS only again
+
+- Night Reader no longer ships an iPhone build. The JavaScriptCore runtime
+  restored in `nightreader.3` and its time limit from `nightreader.11` are gone;
+  `getJavascriptRuntime()` always returns `QuickJsRuntime2`.

@@ -45,7 +45,6 @@ void main() {
           service: AppPermissionService(
             gateway: gateway,
             isAndroid: () => true,
-            isIOS: () => false,
           ),
         ),
       ),

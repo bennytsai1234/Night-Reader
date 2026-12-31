@@ -165,8 +165,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
   bool _scrollInFlight = false;
   bool _autoScrolled = false;
 
-  /// 拖把手時手指上方的放大鏡（Flutter 內建：Android 是 Material 的、iOS
-  /// 是 Cupertino 的）。放開就拿掉，不播退場動畫。
+  /// 拖把手時手指上方的放大鏡（Flutter 內建的 Material 那個）。放開就拿掉，不播退場動畫。
   final MagnifierController _magnifier = MagnifierController();
   final ValueNotifier<MagnifierInfo> _magnifierInfo =
       ValueNotifier<MagnifierInfo>(MagnifierInfo.empty);
@@ -421,7 +420,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     }
   }
 
-  /// 拿掉放大鏡，不播退場動畫（iOS 的放大鏡自己帶淡出，先歸零）。
+  /// 拿掉放大鏡，不播退場動畫。
   void _hideMagnifier() {
     if (_magnifier.overlayEntry == null) return;
     _magnifier.animationController?.value = 0;

@@ -13,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _FakeSession implements AudioFocusPlatform {
   bool granted = true;
 
-  /// iOS 通話中要焦點時丟錯誤。
+  /// 要焦點時系統丟錯誤。
   bool throws = false;
 
   /// 朗讀要了幾次（含直接回給了的）；[asked] 是真的問了系統幾次。
@@ -194,7 +194,7 @@ void main() {
 
   test('after being interrupted it asks for focus again', () async {
     await TTSService().speak('甲。');
-    // iOS 的打斷開始都是 unknown，結束時才說要不要接著播。
+    // 分不出原因的打斷也算被打斷。
     session.interruptionEvents.add(
       AudioInterruptionEvent(true, AudioInterruptionType.unknown),
     );

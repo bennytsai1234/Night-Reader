@@ -6,7 +6,7 @@
 - Archive: `https://pub.dev/api/archives/flutter_tts-4.2.5.tar.gz`
 - Archive SHA-256: `ce5eb209b40e95f2f4a1397116c87ab2fcdff32257d04ed7a764e75894c03775`
 - Upstream repository: <https://github.com/dlutton/flutter_tts>
-- Vendored version: `4.2.5+nightreader.9`
+- Vendored version: `4.2.5+nightreader.10`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
 ## Local patch
@@ -50,12 +50,6 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
 - `getEngines` returns `{name, label}` maps instead of bare package names, so
   the app can show 「Google 語音服務」 instead of `com.google.android.tts`
   while still passing `name` to `setEngine`.
-
-## Patch `nightreader.4`: iOS restored
-
-- Restored the upstream 4.2.5 iOS implementation (`ios/`) and its plugin
-  registration. The podspec's deployment target is raised from 8.0 to 13.0;
-  the sources are otherwise unchanged.
 
 ## Patch `nightreader.5`: Android engine work off the main thread
 
@@ -122,11 +116,6 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   (the replaced call replies `0`). A sentence the reader has already stopped
   no longer speaks when the engine finally connects, and sentences cannot
   stack up behind a slow engine.
-- iOS tracks the current utterance: `didFinish` and `didCancel` for any other
-  utterance are ignored, so a late finish of the sentence before the stop is
-  not reported as the new sentence's completion and does not deactivate the
-  audio session while the new one is speaking. `synthesizeToFile`'s utterance
-  is tracked the same way.
 
 ## Patch `nightreader.8` — discard obsolete speech events
 
@@ -140,12 +129,7 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
 - Run `./gradlew :flutter_tts:testDebugUnitTest` from `android/` after Flutter
   dependency resolution to check replacement, cancellation and queue handling.
 
-## Patch `nightreader.9` — iOS speech and file callbacks
+## Patch `nightreader.10`: Android only again
 
-- Match playback events by utterance identity. Stop, cancellation and replacement
-  settle outstanding replies once. Resuming the same utterance keeps its waiters.
-- Serialize file writes and ignore late buffers before opening the output file.
-  A file succeeds only after audio was written and the final buffer closed it.
-  Playback completion cannot finish a pending file request.
-- The iOS speech workflow replays callback sequences from `tool/ios_speech/`
-  and type-checks the plugin with the iOS simulator SDK.
+- Night Reader no longer ships an iPhone build. The iOS implementation restored
+  in `nightreader.4`, its later fixes and the iOS-only Dart API are gone.

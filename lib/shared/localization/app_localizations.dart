@@ -127,8 +127,7 @@ class _AppMaterialLocalizationsDelegate
       simplified != old.simplified;
 }
 
-/// iOS 的選取工具列字（`CupertinoTextSelectionToolbarButton`）走的不是
-/// Material 那一套，另外給一份；同樣不改語系。
+/// Cupertino 元件的字走的不是 Material 那一套，另外給一份；同樣不改語系。
 class AppCupertinoLocalizations extends DefaultCupertinoLocalizations {
   const AppCupertinoLocalizations({this.simplified = false});
 

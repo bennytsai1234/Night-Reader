@@ -133,20 +133,6 @@ mixin FileAssociationHandler on AssociationBase {
     }
   }
 
-  /// 從外面打開的檔案（iPhone 的「用夜讀開啟」）：TXT、EPUB 走本地書匯入，
-  /// 書源檔先讀成文字再照匯入內容判斷。其他副檔名說不能開啟。
-  @override
-  Future<void> handleOpenedFile(BuildContext context, String path) async {
-    final ext = p.extension(path).toLowerCase();
-    if (ext == '.json') {
-      await _handleSharedJsonFile(context, path);
-    } else if (isSupportedLocalBookExtension(ext)) {
-      await handleSharedBook(context, path);
-    } else {
-      _showUnsupportedFile(context, path);
-    }
-  }
-
   /// 分享的文字是網址時照沒寫類型的連結處理（下載後判斷），否則照匯入內容
   /// 判斷，不是能匯入的內容就當成書名帶進搜尋。
   Future<void> _handleSharedText(BuildContext context, String text) async {

@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
-import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'package:html_unescape/html_unescape.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -149,17 +148,7 @@ class BackstageWebView {
     final completer = Completer<Map<String, dynamic>>();
 
     // Setup WebViewController
-    late final PlatformWebViewControllerCreationParams params;
-    if (WebViewPlatform.instance is WebKitWebViewPlatform) {
-      params = WebKitWebViewControllerCreationParams(
-        allowsInlineMediaPlayback: true,
-        mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
-      );
-    } else {
-      params = const PlatformWebViewControllerCreationParams();
-    }
-
-    final controller = WebViewController.fromPlatformCreationParams(params);
+    final controller = WebViewController();
 
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
     unawaited(WebViewNative.refreshUserAgent());

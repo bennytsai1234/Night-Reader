@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -63,9 +62,7 @@ void main() {
     expect(find.text('表單'), findsNothing);
   });
 
-  testWidgets('iPhone 在提示框上從左緣往右滑：不選任何答案、不放棄', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  testWidgets('在提示框上從左緣往右滑：不選任何答案、不放棄', (tester) async {
     await open(tester, dirty: ValueNotifier(true));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -77,7 +74,6 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.text('表單'), findsOneWidget);
-    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('改過：按「放棄」離開', (tester) async {

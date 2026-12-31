@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
-import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -93,7 +92,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
             _typography,
             ..._groups.pageLayout(),
             ..._fixedMiddle,
-            if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
+            _groups.volumeKey(),
             ..._fixedEnd,
           ],
         ),

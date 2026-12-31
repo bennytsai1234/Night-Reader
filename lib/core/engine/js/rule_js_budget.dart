@@ -23,11 +23,8 @@ import 'package:night_reader/core/exception/app_exception.dart';
 /// 到了（[waitTimedOut]），或這一段從開始到現在大半時間不在跑 JS（規則之前
 /// 的請求就用掉了），算網站太慢；不然算書源程式執行太久。
 ///
-/// iOS 的 JavaScriptCore 用系統的執行時限（`JSContextGroupSetExecutionTimeLimit`）
-/// 在純 JS 的時限到時停下，和 QuickJS 一樣以 [RuleJsResourceLimitException]
-/// 失敗；這個私有符號找不到時退回看門狗（`SourceWorker`，經 [onCompute]）
-/// 換掉整條書源 isolate。手動停止校驗（`SourceWorker.kill`）時 iPhone 仍要
-/// 等這次的時限到：JavaScriptCore 沒有 QuickJS 那種可以從外面舉起的中斷旗標。
+/// 引擎停不下來時（中斷失靈、卡在 Dart 的正規表示式裡），由看門狗
+/// （`SourceWorker`，經 [onCompute]）換掉整條書源 isolate。
 final class RuleJsBudget {
   RuleJsBudget._(this._stage) {
     _syncDeadline();
@@ -40,8 +37,8 @@ final class RuleJsBudget {
 
   /// 規則開始或繼續跑純 JS 時傳入純 JS 還剩多久，停下來等網路、等使用者或
   /// 規則結束時傳入 null。書源 isolate 拿它告訴主 isolate 的看門狗
-  /// （`SourceWorker`）：JavaScriptCore 的時限符號找不到時，跑過時間太久的
-  /// 整條 isolate 由主 isolate 換掉。
+  /// （`SourceWorker`）：停不下來、跑過時間太久的整條 isolate 由主 isolate
+  /// 換掉。
   static void Function(Duration? computeLeft)? onCompute;
 
   /// 純 JS 計算最多多久。ADR 0028 量到帶 JS 的 3000 章目錄整份約 1.7 秒，
@@ -120,8 +117,7 @@ final class RuleJsBudget {
   }
 
   /// 已經碰到上限時丟出 [RuleJsResourceLimitException]。純 JS 跑超過時間
-  /// 但沒被停下（JavaScriptCore 的時限符號找不到時、或剛好在檢查點之間
-  /// 跑完）也算，包括跑過了這一段工作的時間。等網站等過了這一段的時間
+  /// 但沒被停下（剛好在檢查點之間跑完）也算，包括跑過了這一段工作的時間。等網站等過了這一段的時間
   /// （[waitTimedOut]）時丟出 [RuleJsStageTimeoutException]。
   void check() {
     if (_responseLimit case final error?) throw error;
@@ -146,7 +142,7 @@ final class RuleJsBudget {
   }
 
   /// 同 [exceed]，只是不丟出：規則結束時 [check] 照樣以它失敗。給錯誤不能丟
-  /// 過橋的呼叫用（`runtime.onMessage` 註冊的，JavaScriptCore 接不住），
+  /// 過橋的呼叫用（`runtime.onMessage` 註冊的），
   /// 它們接著傳回空的結果。
   void stop(RuleJsLimit limit) {
     if (_exceeded == null) {
@@ -175,8 +171,8 @@ final class RuleJsBudget {
     if (!forUser && ++_waits > maxWaits) exceed(RuleJsLimit.time);
     _compute.stop();
     onCompute?.call(null);
-    // JavaScriptCore 的時限是牆上的時鐘，停下來等網路時照樣在跑；等完
-    // [endWait] 再照剩下的時間重設。
+    // 截止時間照時鐘算，停下來等網路時照樣在走；等完 [endWait] 再照剩下的
+    // 時間重設。
     JsDeadline.clear();
     if (forUser) {
       _total.stop();

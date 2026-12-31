@@ -37,7 +37,7 @@ dependencies:
   flutter_tts:
     path: third_party/flutter_tts
   audio_service: ^0.18.19
-  # 有聲書播放（ADR 0050）：Android 是 ExoPlayer、iOS 是 AVPlayer。
+  # 有聲書播放（ADR 0050）：用 ExoPlayer。
   just_audio: ^0.10.6
   # 音訊焦點：just_audio 替有聲書用它，朗讀直接用同一份工作階段。
   audio_session: ^0.2.4
@@ -113,7 +113,6 @@ dependencies:
   fast_gbk:
     path: third_party/fast_gbk
   archive: ^4.3.0
-  webview_flutter_wkwebview: ^3.27.0
   webview_flutter_android: ^4.14.1
   synchronized: ^3.4.2
   super_sliver_list: ^0.4.1
@@ -160,8 +159,6 @@ dev_dependencies:
 # 同名的兩種格式並存時建置會失敗。
 flutter_launcher_icons:
   android: "ic_launcher"
-  ios: true
-  remove_alpha_ios: true
   image_path: "assets/app-icon.png"
   min_sdk_android: 24
   adaptive_icon_background: "#1A1612"

@@ -533,7 +533,7 @@ Future<String> _jsOfSourceAt(String sourceUrl, String code) =>
 /// 在書源 isolate 跑規則 JS [code]，傳回結果，或丟出的錯誤的型別與訊息。
 /// 規則的上限是每個 isolate 各自的（[RuleJsBudget]），在這段工作裡照給的
 /// 設、跑完還原；[stage] 是外面只等多久（[RuleJsBudget.limitStage]）。
-/// [interruptible] 為 false 時像 iOS 一樣停不下正在跑的 JS。
+/// [interruptible] 為 false 時停不下正在跑的 JS。
 Future<String> _evaluateJsWithLimits(
   String code, {
   Duration? totalLimit,
@@ -2459,7 +2459,7 @@ void main() {
       expect(concurrentPeak, inInclusiveRange(2, 16));
     });
 
-    // iOS 停不下 JS：看門狗換掉整條 worker，卡住的工作以上限失敗，排在同一條
+    // JS 停不下來時：看門狗換掉整條 worker，卡住的工作以上限失敗，排在同一條
     // 的其他工作改送到補開的那條。
     test('a rule that cannot be stopped loses its source isolate', () async {
       final grace = SourceWorker.watchdogGrace;

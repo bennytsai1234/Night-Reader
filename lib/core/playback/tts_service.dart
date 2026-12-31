@@ -141,9 +141,8 @@ class TTSService extends ChangeNotifier {
 
   /// 朗讀參數的合法範圍與步進；閱讀器朗讀面板與「朗讀與語音」設定頁共用。
   ///
-  /// - 語速：以使用者感受的倍速表示，1.0 = 正常速度。flutter_tts 為了
-  ///   跨平台一致，把 iOS AVSpeechUtterance 的「0.5 = 正常」當作共同刻度，
-  ///   Android 端再 ×2 換成引擎倍速（third_party/flutter_tts
+  /// - 語速：以使用者感受的倍速表示，1.0 = 正常速度。flutter_tts 的
+  ///   刻度是「0.5 = 正常」，原生端再 ×2 換成引擎倍速（third_party/flutter_tts
   ///   FlutterTtsPlugin.kt）。這個換算只屬於外掛介面，由 [_engineRate]
   ///   在送出前處理；外掛上限 1.5 對應 3.0 倍速。
   /// - 音調：外掛只接受 0.5～2.0，超出範圍的值會被忽略。
@@ -293,8 +292,6 @@ class TTSService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// iOS 的音訊類別不在這裡設：要焦點時由 `audio_session` 設成和有聲書
-  /// 一樣的（[AudioFocus]），整個 App 一份，誰先播都一樣。
   Future<void> _initTts() async {
     _flutterTts.setStartHandler(() {
       _isPlaying = true;

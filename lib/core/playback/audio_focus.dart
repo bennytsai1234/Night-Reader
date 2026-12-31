@@ -106,7 +106,7 @@ class AudioFocus {
       // 這個平台沒有音訊工作階段（測試、桌面）：沒有別的聲音要讓，照念。
       return true;
     } on PlatformException catch (error) {
-      // iOS 通話中要不到時是錯誤，不是 false。
+      // 系統也可能用錯誤表示要不到。
       AppLog.d('AudioFocus: system refused audio focus: ${error.message}');
     }
     // Android 要不到時 `audio_session` 留著這次的請求，下次就直接回給了；
@@ -121,8 +121,7 @@ class AudioFocus {
   }
 
   /// 照 `just_audio` 分打斷的開始與結束：Android 的暫時被拿走是 pause，
-  /// 被拿走不還是 unknown（不會有結束）；iOS 的開始都是 unknown，結束時才
-  /// 說要不要接著播。可以壓低音量的打斷（通知音、導航）系統自己壓低，不停。
+  /// 被拿走不還是 unknown（不會有結束）。可以壓低音量的打斷（通知音、導航）系統自己壓低，不停。
   void _handleInterruption(AudioInterruptionEvent event) {
     if (event.type == AudioInterruptionType.duck) return;
     if (event.begin) {

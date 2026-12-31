@@ -33,8 +33,8 @@ set -eu
 is_app_path() {
   case $1 in
     *.md | docs/* | website/* | test/* | dart_test.yaml | analysis_options.yaml | \
-      .gitignore | android/.gitignore | ios/.gitignore | .gitattributes | .githooks/* | tool/* | \
-      android/app/src/test/* | .github/workflows/android-smoke.yml | .github/workflows/ios-speech.yml | \
+      .gitignore | android/.gitignore | .gitattributes | .githooks/* | tool/* | \
+      android/app/src/test/* | .github/workflows/android-smoke.yml | \
       .github/workflows/ci.yml | .github/workflows/pr-title.yml | \
       .github/workflows/beta-state.yml | .github/workflows/website-deploy.yml) return 1 ;;
   esac

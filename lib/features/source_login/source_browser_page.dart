@@ -114,7 +114,7 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
             _progress.value = percent >= 100 ? null : percent / 100;
           },
           onPageStarted: (url) => _pageUrl = url,
-          // iPhone 的網頁載不到時只回報錯誤，不會再說載完。
+          // 載不到時不等網頁說載完，先收掉進度。
           onWebResourceError: (error) {
             if (mounted && error.isForMainFrame != false) {
               _progress.value = null;

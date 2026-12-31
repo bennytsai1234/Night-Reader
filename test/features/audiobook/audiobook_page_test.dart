@@ -1211,11 +1211,8 @@ void main() {
       await open(tester, book);
       await settle(tester);
       final bar = find.semantics.byFlag(SemanticsFlag.isSlider);
-      // 系統規定的一步：Android 是全長的 5%，iPhone 是 10%。
-      final step = switch (defaultTargetPlatform) {
-        TargetPlatform.iOS => 120000,
-        _ => 60000,
-      };
+      // 系統規定的一步是全長的 5%。
+      const step = 60000;
 
       for (final at in roundingEdges) {
         // 和播放時一樣連著回報：前一次在半秒前，只有這一次進位。
@@ -1259,10 +1256,6 @@ void main() {
 
       await close(tester);
     },
-    variant: const TargetPlatformVariant({
-      TargetPlatform.android,
-      TargetPlatform.iOS,
-    }),
   );
 
   testWidgets('the progress bar only follows visible progress, even while the '

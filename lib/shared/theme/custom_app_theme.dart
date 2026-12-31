@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 
@@ -101,10 +100,7 @@ ThemeData buildAppTheme(
     // 全 App 換頁用使用者選的轉場（含開書），支援左緣右滑與 Android 預測
     // 返回；閱讀器關掉右滑返回（見 BookOpenRoute）。
     pageTransitionsTheme: const PageTransitionsTheme(
-      builders: {
-        TargetPlatform.android: AppPageTransitionsBuilder(),
-        TargetPlatform.iOS: AppPageTransitionsBuilder(),
-      },
+      builders: {TargetPlatform.android: AppPageTransitionsBuilder()},
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
@@ -169,39 +165,32 @@ ThemeData buildAppTheme(
 /// 介面文字的字族，只有字族、不含字級與顏色：標點（，。、；：！？「」『』
 /// …—）由夜讀的標點字型畫，和閱讀器一樣照臺灣的位置，不受手機系統字型
 /// 影響（有些機型的系統字型沒有繁中標點字形，冒號、逗號偏下）；其餘字照
-/// [uiFont]（介面字型，ADR 0045），null 時照平台預設的字族。
+/// [uiFont]（介面字型，ADR 0045），null 時照手機預設的字族。
 ///
 /// 自己指定字樣、不從 `textTheme` 繼承的元件（提示訊息、標題列）也要合併
 /// 這裡對應的那一格。
 TextTheme _uiFonts(String? uiFont) {
-  final platform = Typography.material2021(platform: defaultTargetPlatform)
-      .black;
-  TextStyle font(TextStyle? style) => TextStyle(
+  final font = TextStyle(
     fontFamily: AppTextStyles.punctuationFontFamily,
-    // Android 的介面和正文用同一個平台預設字族，避免指定固定的西文字型。
-    fontFamilyFallback: [
-      ?(uiFont ??
-          (defaultTargetPlatform == TargetPlatform.android
-              ? 'sans-serif'
-              : style?.fontFamily)),
-    ],
+    // 介面和正文用同一個手機預設字族，避免指定固定的西文字型。
+    fontFamilyFallback: [uiFont ?? 'sans-serif'],
   );
   return TextTheme(
-    displayLarge: font(platform.displayLarge),
-    displayMedium: font(platform.displayMedium),
-    displaySmall: font(platform.displaySmall),
-    headlineLarge: font(platform.headlineLarge),
-    headlineMedium: font(platform.headlineMedium),
-    headlineSmall: font(platform.headlineSmall),
-    titleLarge: font(platform.titleLarge),
-    titleMedium: font(platform.titleMedium),
-    titleSmall: font(platform.titleSmall),
-    bodyLarge: font(platform.bodyLarge),
-    bodyMedium: font(platform.bodyMedium),
-    bodySmall: font(platform.bodySmall),
-    labelLarge: font(platform.labelLarge),
-    labelMedium: font(platform.labelMedium),
-    labelSmall: font(platform.labelSmall),
+    displayLarge: font,
+    displayMedium: font,
+    displaySmall: font,
+    headlineLarge: font,
+    headlineMedium: font,
+    headlineSmall: font,
+    titleLarge: font,
+    titleMedium: font,
+    titleSmall: font,
+    bodyLarge: font,
+    bodyMedium: font,
+    bodySmall: font,
+    labelLarge: font,
+    labelMedium: font,
+    labelSmall: font,
   );
 }
 

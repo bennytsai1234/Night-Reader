@@ -105,8 +105,8 @@ abstract interface class PlaybackOwner {
   void onSeek(Duration position);
 }
 
-/// 系統播放資訊：App 的媒體工作階段（Android 的媒體通知與前景服務、iOS 的
-/// 正在播放），整個 App 一份。
+/// 系統播放資訊：App 的媒體工作階段（媒體通知與前景服務），整個 App
+/// 一份。
 ///
 /// 一次只有一方在播：後開始播的接手，原本在播的那一方收到
 /// [PlaybackOwner.onPause]（ADR 0055）。
@@ -358,7 +358,7 @@ class _SessionHandler extends BaseAudioHandler {
   static MediaItem _mediaItemOf(NowPlaying item, Uri? art) => MediaItem(
     id: item.id,
     title: item.title,
-    // Android 與 iOS 都把 artist 當副標顯示；藍牙與車用螢幕另外顯示 album。
+    // 系統把 artist 當副標顯示；藍牙與車用螢幕另外顯示 album。
     artist: item.subtitle,
     album: item.bookName,
     artUri: art,
@@ -402,8 +402,7 @@ class _SessionHandler extends BaseAudioHandler {
       androidCompactActionIndices: compact,
       systemActions: {
         MediaAction.playPause,
-        // iPhone 照動作開放鎖定畫面的播放指令；播放鈕改送播放／暫停後，
-        // 暫停中的播放從這裡給。
+        // 播放鈕改送播放／暫停後，暫停中的播放從這裡給。
         if (!shown.playing) MediaAction.play,
         if (shown.controls.contains(PlaybackControl.seek)) MediaAction.seek,
       },

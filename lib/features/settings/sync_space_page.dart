@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
@@ -16,8 +15,6 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 選這台手機的同步空間（ADR 0039）：Google 雲端硬碟或 WebDAV，每台自己選。
-/// Google 雲端硬碟只在 Android：iOS 版是使用者自己重新簽章安裝的，Google
-/// 登入認不得改過的套件名。
 class SyncSpacePage extends StatefulWidget {
   const SyncSpacePage({super.key, this.settings, this.sync});
 
@@ -36,9 +33,6 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
   String? _webDavUrl;
   bool _connecting = false;
   bool _loaded = false;
-
-  static bool get _googleAvailable =>
-      defaultTargetPlatform == TargetPlatform.android;
 
   @override
   void initState() {
@@ -151,19 +145,16 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
         children: [
           GroupedSection(
             children: [
-              if (_googleAvailable)
-                GroupedCheckRow(
-                  title: _connecting ? '登入中…' : 'Google 雲端硬碟',
-                  subtitle: _space == SyncSpace.googleDrive
-                      ? _googleAccount
-                      : null,
-                  selected: _space == SyncSpace.googleDrive,
-                  enabled: !_connecting,
-                  // 已經選了也能再點：授權失效時在這裡重新登入（或換帳號）。
-                  onTap: _connecting
-                      ? null
-                      : () => unawaited(_useGoogleDrive()),
-                ),
+              GroupedCheckRow(
+                title: _connecting ? '登入中…' : 'Google 雲端硬碟',
+                subtitle: _space == SyncSpace.googleDrive
+                    ? _googleAccount
+                    : null,
+                selected: _space == SyncSpace.googleDrive,
+                enabled: !_connecting,
+                // 已經選了也能再點：授權失效時在這裡重新登入（或換帳號）。
+                onTap: _connecting ? null : () => unawaited(_useGoogleDrive()),
+              ),
               GroupedCheckRow(
                 title: 'WebDAV',
                 subtitle: _space == SyncSpace.webdav ? _webDavUrl : null,
@@ -176,13 +167,11 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
                 sections: [
                   (
                     heading: null,
-                    items: _googleAvailable
-                        ? [
-                            '每台手機選同一個空間',
-                            'Google 雲端硬碟：登入同一個 Google 帳號',
-                            'WebDAV：填同一個網址與帳號',
-                          ]
-                        : ['每台手機選同一個 WebDAV：填同一個網址與帳號'],
+                    items: [
+                      '每台手機選同一個空間',
+                      'Google 雲端硬碟：登入同一個 Google 帳號',
+                      'WebDAV：填同一個網址與帳號',
+                    ],
                   ),
                 ],
               ),

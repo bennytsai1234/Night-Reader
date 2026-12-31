@@ -411,28 +411,6 @@ void main() {
     expect(await saved.exists(), isTrue);
   });
 
-  test('iPhone 選圖只刪這次回傳的專用暫存，其他檔案留著', () async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    final saved = await asset(
-      Book(bookUrl: 'book'),
-      'custom-cover-${'7' * 40}.jpg',
-    );
-    final book = Book(bookUrl: 'book', customCoverLocalPath: saved.path);
-    for (final name in [
-      'image_picker_${p.basename(root.path)}.jpg',
-      '${p.basename(root.path)}.jpg',
-    ]) {
-      final temp = File(p.join(Directory.systemTemp.path, name));
-      await temp.create(exclusive: true);
-      addTearDown(() async {
-        if (await temp.exists()) await temp.delete();
-      });
-      book.customCoverUrl = temp.uri.toString();
-      await BookAssetCleanup.releasePickerCopy(temp.path, book);
-      expect(await temp.exists(), !name.startsWith('image_picker_'));
-    }
-  });
   test('轉換電子書被關掉，只清過期中間檔，已轉好的正文、索引和更新紀錄保留', () async {
     final book = Book(bookUrl: 'epub', origin: 'local', isInBookshelf: true);
     await db.bookDao.upsert(book);

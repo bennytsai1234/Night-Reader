@@ -9,7 +9,6 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
@@ -55,12 +54,10 @@ Future<bool> applyCoverFromSheet(
 class ChangeCoverSheet extends StatefulWidget {
   final String bookName;
   final String author;
-  final AppPermissionService? permissionService;
   const ChangeCoverSheet({
     super.key,
     required this.bookName,
     required this.author,
-    this.permissionService,
   });
 
   @override
@@ -86,7 +83,6 @@ class _ChangeCoverSheetState extends State<ChangeCoverSheet> {
     child: _ChangeCoverSheetBody(
       bookName: widget.bookName,
       author: widget.author,
-      permissionService: widget.permissionService,
     ),
   );
 }
@@ -94,12 +90,7 @@ class _ChangeCoverSheetState extends State<ChangeCoverSheet> {
 class _ChangeCoverSheetBody extends StatefulWidget {
   final String bookName;
   final String author;
-  final AppPermissionService? permissionService;
-  const _ChangeCoverSheetBody({
-    required this.bookName,
-    required this.author,
-    this.permissionService,
-  });
+  const _ChangeCoverSheetBody({required this.bookName, required this.author});
   @override
   State<_ChangeCoverSheetBody> createState() => _ChangeCoverSheetBodyState();
 }
@@ -108,8 +99,6 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
     with HiddenFirstFrame {
   final TextEditingController _urlController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
-  late final AppPermissionService _permissionService =
-      widget.permissionService ?? AppPermissionService();
 
   @override
   void dispose() {
@@ -119,20 +108,6 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
 
   Future<void> _pickImage() async {
     try {
-      final allowed = await _permissionService.requestPhotoLibraryIfNeeded();
-      if (!allowed) {
-        if (mounted) {
-          AppNotice.of(context).show(
-            '沒有相簿權限，不能選圖片',
-            action: (
-              label: '去設定',
-              onPressed: () =>
-                  unawaited(_permissionService.openSystemSettings()),
-            ),
-          );
-        }
-        return;
-      }
       final image = await _picker.pickImage(source: ImageSource.gallery);
       if (image == null || !mounted) return;
       final detail = context.read<BookDetailProvider>();
