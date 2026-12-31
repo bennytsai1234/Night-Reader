@@ -2,10 +2,10 @@ name: CI
 
 on:
   # 開 PR 與 PR 有新推送時跑，測的是分支併進目前 beta 的樣子；做的途中推分支只是備份，不跑
-  # （ADR 0049）。合併後 beta 再跑一次；發版不等它，發版那次會自己跑同一套。只改文件的 PR 與推送不跑。
+  # （ADR 0049）。合併後 beta 再跑一次；發版不等它，發版那次會自己跑同一套。只改文件推上 beta 時不跑；
+  # PR 一律跑，合併要等最後的 CI passed，只改文件時測試那幾份挑不到檔、很快就結束。
   # 全套測試只在這裡跑：本機推送前只跑 analyze 與檔名檢查（.githooks/pre-push，ADR 0049）。
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
   push:
     branches: [beta]
     paths-ignore: ["**.md", "docs/**"]
@@ -260,3 +260,19 @@ jobs:
       - name: Check APK preflight rules
         if: ${{ !inputs.ref }}
         run: python3 -B tool/test_check_apk.py
+
+  # 分支保護只認這一項：上面全部通過才算過，PR 設好自動合併後就由 GitHub 合（ADR 0049）。
+  # 名稱要和 beta 的分支規則一致，改名時兩邊一起改。
+  passed:
+    name: CI passed
+    needs: [codegen, test, verify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every check to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = 'success success success' ]
