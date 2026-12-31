@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -637,6 +638,44 @@ void main() {
       expect(body.fontSize, 15);
     });
   }
+
+  testWidgets('平板上和內容欄裡的卡片、分頁列一樣寬，轉向跟著換，面板上那一份也是', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // 分頁列連同搜尋鈕、內容欄裡的卡片，都是這個左右緣。
+    void expectAligned(String when) {
+      final cards = ReadableWidth.cardInsetOf(context);
+      final width = tester.view.physicalSize.width;
+      expect(width - cards.horizontal, 608, reason: when);
+      expect(surface(), findsWidgets, reason: when);
+      for (final element in surface().evaluate()) {
+        final rect = tester.getRect(find.byWidget(element.widget));
+        expect(rect.left, cards.left, reason: when);
+        expect(rect.right, width - cards.right, reason: when);
+        expect(rect.height, 46, reason: when);
+        expect(rect.bottom, tester.view.physicalSize.height - 10, reason: when);
+      }
+    }
+
+    tester.view.physicalSize = const Size(800, 1280);
+    await open(tester, theme: buildAppTheme(AppStyle.kraft, Brightness.light));
+    notices.show('已複製完整日誌');
+    await tester.pumpAndSettle();
+    expectAligned('直拿');
+
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pump();
+    expectAligned('轉橫拿');
+
+    unawaited(
+      AppBottomSheet.showCustom<void>(
+        context: context,
+        builder: (_) => const SizedBox(height: 300),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expectAligned('面板上');
+  });
 
   testWidgets('混排只縮小英文字母，保留中文與計數的字級', (tester) async {
     await open(tester, theme: buildAppTheme(AppStyle.kraft, Brightness.light));

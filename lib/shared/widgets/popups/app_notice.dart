@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -958,14 +959,14 @@ class _CoverableSnackBar extends SnackBar {
 }
 
 class _CoverableSnackBarState extends State<SnackBar> {
-  Widget? _bar;
+  bool _built = false;
 
   NoticeHandle get _notice => (widget as _CoverableSnackBar).notice;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_bar != null) return;
+    if (_built) return;
     // 被不透明的路由蓋住的那一層停了計時，和 [_NoticeFrame] 看的是同一件事。
     if (TickerMode.valuesOf(context).enabled) {
       _fill();
@@ -980,15 +981,7 @@ class _CoverableSnackBarState extends State<SnackBar> {
 
   void _fill() {
     _notice._covered.remove(this);
-    _bar = SnackBar(
-      padding: widget.padding,
-      backgroundColor: widget.backgroundColor,
-      clipBehavior: widget.clipBehavior,
-      persist: widget.persist,
-      dismissDirection: widget.dismissDirection,
-      animation: widget.animation,
-      content: widget.content,
-    );
+    _built = true;
   }
 
   @override
@@ -998,7 +991,21 @@ class _CoverableSnackBarState extends State<SnackBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _bar ?? const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    if (!_built) return const SizedBox.shrink();
+    final inset = Theme.of(context).snackBarTheme.insetPadding;
+    return SnackBar(
+      // 平板上收在內容欄裡，和卡片、分頁列左右切齊。
+      margin: inset == null ? null : inset + ReadableWidth.insetOf(context),
+      padding: widget.padding,
+      backgroundColor: widget.backgroundColor,
+      clipBehavior: widget.clipBehavior,
+      persist: widget.persist,
+      dismissDirection: widget.dismissDirection,
+      animation: widget.animation,
+      content: widget.content,
+    );
+  }
 }
 
 /// 長條的進退場：從下方不遠處浮到定位並淡入，收起時微微沉下去淡出。畫面上
