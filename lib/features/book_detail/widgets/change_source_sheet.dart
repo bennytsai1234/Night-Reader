@@ -312,7 +312,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
           maxHeightFactor: _heightFactor,
         );
     _scroll
-      ..screen = media.size
+      ..screen = measured
       ..compact = _compact
       ..keyboard = media.viewInsets.bottom > 0;
   }
@@ -407,22 +407,25 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
                     // 留的空白補到 44 高。
                     PinnedHeaderSliver(
                       key: _scroll.pinned,
-                      child: ColoredBox(
-                        color: chrome.groupedBackground,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: AppSpacing.sm),
-                            HitSlop.toMinSize(
-                              const Size(0, AppGlass.buttonSize),
-                              child: BookDetailChangeSourceFilterField(
-                                key: _filterKey,
-                                provider: provider,
-                                controller: _filterController,
+                      child: ChangeSourceFieldReveal(
+                        controller: _scroll,
+                        child: ColoredBox(
+                          color: chrome.groupedBackground,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SizedBox(height: AppSpacing.sm),
+                              HitSlop.toMinSize(
+                                const Size(0, AppGlass.buttonSize),
+                                child: BookDetailChangeSourceFilterField(
+                                  key: _filterKey,
+                                  provider: provider,
+                                  controller: _filterController,
+                                ),
                               ),
-                            ),
-                            _progressGap(),
-                          ],
+                              _progressGap(),
+                            ],
+                          ),
                         ),
                       ),
                     ),
