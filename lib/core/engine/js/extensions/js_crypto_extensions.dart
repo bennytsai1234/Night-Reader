@@ -52,7 +52,7 @@ extension JsCryptoExtensions on JsExtensions {
 
     // 加密沒給 IV、沒給金鑰時照 Java／Hutool 用隨機的；java.security.SecureRandom
     // 也用它。要太多時記下規則用掉太多記憶體（[RuleJsBudget.stopCurrent]）、
-    // 傳回空的：onMessage 的錯誤不能丟過橋（JavaScriptCore 接不住），規則
+    // 傳回空的：onMessage 的錯誤不能丟過橋，規則
     // 結束時照樣失敗。
     runtime.onMessage('_randomBytes', (dynamic args) {
       final random = Random.secure();

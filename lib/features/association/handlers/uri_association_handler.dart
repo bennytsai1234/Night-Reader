@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -23,12 +22,6 @@ mixin UriAssociationHandler on AssociationBase {
     AppLog.d('處理外部連結: $uri');
 
     final scheme = uri.scheme.toLowerCase();
-    // iPhone 的「用夜讀開啟」由系統交給 App，app_links 收到的是 file://
-    // （Android 的檔案開啟由分享套件那條處理，不在這裡重複匯入）。
-    if (Platform.isIOS && scheme == 'file') {
-      unawaited(handleOpenedFile(context, uri.toFilePath()));
-      return;
-    }
     if (scheme != 'legado' && scheme != 'yuedu') return;
     final src = uri.queryParameters['src'];
     if (src == null || src.isEmpty) return;

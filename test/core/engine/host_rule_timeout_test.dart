@@ -1,15 +1,9 @@
-// Linux 跑 Android 的 QuickJS，有裝 WebKitGTK 時加跑 JavaScriptCore。
-// macOS 必須用系統的 JavaScriptCore。
-// 兩邊都跑真正的規則、時限和書源工作，逾時後必須由同一條工作接下一次請求。
-import 'dart:ffi' show DynamicLibrary;
+// 跑真正的規則、時限和書源工作，逾時後必須由同一條工作接下一次請求。
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_js/flutter_js.dart';
-import 'package:flutter_js/javascriptcore/binding/js_context_ref.dart' as jsc;
-import 'package:flutter_js/javascriptcore/binding/jsc_ffi.dart';
-import 'package:flutter_js/javascriptcore/jscore_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/js/js_engine.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
@@ -27,30 +21,20 @@ void main() {
   setUpAll(isolates.start);
   tearDownAll(isolates.stop);
 
-  const scenario = '執行太久只停下那條規則，同一個書源工作繼續跑';
-  if (Platform.isLinux) {
-    test('QuickJS $scenario', () => _checkTimeout(_prepareQuickJs));
-  }
   test(
-    'JavaScriptCore $scenario',
-    () => _checkTimeout(_prepareJavaScriptCore),
-    skip: !Platform.isMacOS && !Platform.isLinux
-        ? '需要系統提供 JavaScriptCore'
-        : false,
+    '執行太久只停下那條規則，同一個書源工作繼續跑',
+    _checkTimeout,
+    skip: Platform.isLinux ? false : '需要支援中斷的 QuickJS 函式庫',
   );
 }
 
-// 每個平台的引擎在真正執行規則的背景工作上選擇。先載入字典、確認能算出
-// 答案，再開始計時。若背景工作開不起來而改在主 isolate 執行，也要失敗。
-Future<void> _checkTimeout(Future<int?> Function(CancelToken) prepare) async {
+// 先在真正執行規則的背景工作上載入字典、確認能算出答案，再開始計時。若
+// 背景工作開不起來而改在主 isolate 執行，也要失敗。
+Future<void> _checkTimeout() async {
   final worker = await SourceIsolate.run(
-    prepare,
+    _prepare,
     affinity: _sourceIsolateAffinity,
   );
-  if (worker == null) {
-    markTestSkipped('Linux 未安裝 WebKitGTK，發版時仍在 macOS 驗證 JavaScriptCore');
-    return;
-  }
   expect(worker, isNot(Isolate.current.controlPort.hashCode));
 
   // 時限是主 isolate 設的，書源 isolate 讀不到這個靜態值，靠
@@ -95,45 +79,8 @@ Future<void> _checkTimeout(Future<int?> Function(CancelToken) prepare) async {
   );
 }
 
-Future<int> _prepareQuickJs(CancelToken _) async {
-  JsEngine.runtimeFactory = null;
-  JscExecutionTimeLimit.nativesOverride = null;
+Future<int> _prepare(CancelToken _) async {
   if (!JsInterruptFlag.supported) throw StateError('QuickJS 不支援中斷');
-  return _warmUp();
-}
-
-Future<int?> _prepareJavaScriptCore(CancelToken _) async {
-  if (Platform.isLinux) {
-    // 用系統函式庫的真實時限函式。只在缺少選用套件時略過，載入後沒有
-    // 時限、或規則跑不起來，都要讓測試失敗。
-    final library = _webKitGtk();
-    if (library == null) return null;
-    JscFfi.lib = library;
-    JscExecutionTimeLimit.nativesOverride = JscExecutionTimeLimitNatives(
-      set: jsc.jSContextGroupSetExecutionTimeLimit!,
-      clear: jsc.jSContextGroupClearExecutionTimeLimit,
-    );
-  }
-  if (!JscExecutionTimeLimit.supported) {
-    throw StateError('JavaScriptCore 不支援時限');
-  }
-  JsEngine.runtimeFactory = () =>
-      JavascriptCoreRuntime()..enableHandlePromises();
-  return _warmUp();
-}
-
-DynamicLibrary? _webKitGtk() {
-  for (final version in ['4.1.so.0', '6.0.so.1', '4.0.so.18']) {
-    try {
-      return DynamicLibrary.open('libjavascriptcoregtk-$version');
-    } on ArgumentError {
-      // 發行版可能只提供其中一個版本。
-    }
-  }
-  return null;
-}
-
-int _warmUp() {
   final engine = _diagnosticEngine();
   try {
     if (engine.evaluate('1 + 1') != 2) throw StateError('規則引擎未就緒');

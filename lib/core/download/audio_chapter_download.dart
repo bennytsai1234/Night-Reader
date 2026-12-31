@@ -17,8 +17,7 @@ import '../network/response_limits.dart';
 /// 有聲書一集的手動下載（ADR 0055）：照書源拿到音訊網址與標頭，整個檔抓下來
 /// 存成這本書的章節檔（[BookChapterFiles]）。播放器遇到下載好的集放本機檔。
 abstract final class AudioChapterDownload {
-  /// 認得的音訊副檔名。iPhone 的播放器靠副檔名認格式，所以照網址或回應的
-  /// 類型取；都認不出來時當 MP3（書源最常見的格式）。
+  /// 認得的音訊副檔名，照網址或回應的類型取；都認不出來時當 MP3（書源最常見的格式）。
   static const Set<String> extensions = {
     '.mp3',
     '.m4a',

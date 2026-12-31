@@ -106,8 +106,8 @@ abstract interface class AppLockPlatform {
 
   Future<AppLockAuthResult> authenticate();
 
-  /// 這次離開的原因（Android）：`own` 夜讀自己打開了別的畫面、`screenOff`
-  /// 關螢幕、`away` 真的離開；iPhone 分不出來，回 null。
+  /// 這次離開的原因：`own` 夜讀自己打開了別的畫面、`screenOff` 關螢幕、
+  /// `away` 真的離開；不是手機時是 null。
   Future<String?> leaveReason();
 
   /// 夜讀自己要打開別的 App 或系統畫面。
@@ -138,7 +138,7 @@ class AppLock with WidgetsBindingObserver {
   /// 「離開 5 分鐘後」的 5 分鐘。
   static const Duration grace = Duration(minutes: 5);
 
-  /// 夜讀自己打開別的畫面後，多久內離開算是它造成的（iPhone 由這裡記）。
+  /// 夜讀自己打開別的畫面後，多久內離開算是它造成的。
   static const Duration ownExcursionWindow = Duration(seconds: 3);
 
   final AppLockPlatform _platform;
@@ -562,7 +562,7 @@ class AppLock with WidgetsBindingObserver {
 }
 
 /// 系統辨識用 local_auth，視窗這一層走 `night_reader/app_lock`
-/// （Android 的 `AppPrivacyWindow`、iPhone 的 `SceneDelegate`）。
+/// （`AppPrivacyWindow`）。
 class MethodChannelAppLockPlatform implements AppLockPlatform {
   MethodChannelAppLockPlatform({LocalAuthentication? auth})
     : _auth = auth ?? LocalAuthentication();
@@ -571,11 +571,9 @@ class MethodChannelAppLockPlatform implements AppLockPlatform {
 
   final LocalAuthentication _auth;
 
-  bool get _mobile => Platform.isAndroid || Platform.isIOS;
-
   @override
   Future<bool> supported() async {
-    if (!_mobile) return false;
+    if (!Platform.isAndroid) return false;
     if (await _channel.invokeMethod<bool>('supported') != true) return false;
     return _auth.isDeviceSupported();
   }
@@ -616,7 +614,7 @@ class MethodChannelAppLockPlatform implements AppLockPlatform {
 
   @override
   Future<void> configure({required bool cover, required bool locked}) async {
-    if (!_mobile) return;
+    if (!Platform.isAndroid) return;
     await _channel.invokeMethod<void>('configure', {
       'cover': cover,
       'locked': locked,
@@ -625,7 +623,7 @@ class MethodChannelAppLockPlatform implements AppLockPlatform {
 
   @override
   Future<int?> coverId() async {
-    if (!_mobile) return null;
+    if (!Platform.isAndroid) return null;
     return _channel.invokeMethod<int>('coverId');
   }
 
@@ -636,7 +634,7 @@ class MethodChannelAppLockPlatform implements AppLockPlatform {
 
   @override
   void onRetryUncover(VoidCallback? retry) {
-    if (!_mobile) return;
+    if (!Platform.isAndroid) return;
     _channel.setMethodCallHandler(
       retry == null
           ? null

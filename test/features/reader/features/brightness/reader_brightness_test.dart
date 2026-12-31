@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 
@@ -29,20 +28,6 @@ void main() {
       expect(ReaderBrightness.dimFor(0, maxDim: 0.85), 0.85);
       expect(ReaderBrightness.dimFor(0, maxDim: 2), ReaderBrightness.maxMaxDim);
       expect(ReaderBrightness.dimFor(ReaderBrightness.dimZone), 0);
-    });
-
-    test('iOS：不碰背光，整條都是加暗段，最上面不疊黑', () {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      for (final level in [0.0, 0.5, 1.0]) {
-        expect(ReaderBrightness.backlightFor(level), isNull);
-      }
-      expect(ReaderBrightness.dimFor(1), 0);
-      expect(
-        ReaderBrightness.dimFor(0.5),
-        closeTo(ReaderBrightness.defaultMaxDim / 2, 1e-9),
-      );
-      expect(ReaderBrightness.dimFor(0), ReaderBrightness.defaultMaxDim);
     });
 
     test('normalize clamps and falls back to the default', () {

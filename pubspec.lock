@@ -390,7 +390,7 @@ packages:
       path: "third_party/file_picker"
       relative: true
     source: path
-    version: "11.0.3+nightreader.3"
+    version: "11.0.3+nightreader.4"
   file_selector_linux:
     dependency: transitive
     description:
@@ -450,7 +450,7 @@ packages:
       path: "third_party/flutter_js"
       relative: true
     source: path
-    version: "0.8.7+nightreader.12"
+    version: "0.8.7+nightreader.13"
   flutter_launcher_icons:
     dependency: "direct dev"
     description:
@@ -491,7 +491,7 @@ packages:
       path: "third_party/flutter_tts"
       relative: true
     source: path
-    version: "4.2.5+nightreader.9"
+    version: "4.2.5+nightreader.10"
   flutter_web_plugins:
     dependency: transitive
     description: flutter
@@ -1615,7 +1615,7 @@ packages:
     source: hosted
     version: "2.15.1"
   webview_flutter_wkwebview:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: webview_flutter_wkwebview
       sha256: a9cc3f507ee40127ed0812ca54d00701a27833f51ea0b5820f4b3e7f42518bf3

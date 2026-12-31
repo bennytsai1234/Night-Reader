@@ -54,7 +54,7 @@ abstract class JsExtensionsBase {
   void installBlockingCalls() {
     runtime.evaluate(r'''
       // 要等的呼叫：Dart 那邊停住書源 isolate 等到結果（ADR 0034），回傳
-      // {value} 或 {error}。錯誤不直接丟過 FFI 的橋，JavaScriptCore 接不住。
+      // {value} 或 {error}。錯誤不直接丟過 FFI 的橋。
       function __lrWait(channel, payload) {
         var reply = sendMessage(channel, JSON.stringify(payload));
         if (reply == null) return null;

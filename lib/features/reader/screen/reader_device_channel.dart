@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// 電量與充電狀態。
@@ -30,7 +29,7 @@ abstract interface class ReaderVolumeKeyListener {
 
 /// 閱讀頁需要、但 Flutter 沒有直接提供的 Android 裝置資訊。
 ///
-/// 原生端在 `MainActivity`；iOS 的 `AppDelegate` 只實作電量與螢幕常亮。
+/// 原生端在 `MainActivity`。
 /// 沒有對應 handler 的平台，查詢回傳 null、設定不做事、電量串流不發出資料。
 abstract final class ReaderDeviceChannel {
   static const MethodChannel _device = MethodChannel(
@@ -49,22 +48,13 @@ abstract final class ReaderDeviceChannel {
       _invokeIgnoringMissing('setKeepScreenOn', on);
 
   /// 閱讀器視窗自己的背光亮度（0–1），不改系統設定；null 恢復跟隨系統。
-  /// 只有 Android 支援（見 [supportsWindowBrightness]）。
   static Future<void> setWindowBrightness(double? value) =>
       _invokeIgnoringMissing('setWindowBrightness', value);
-
-  /// iOS 只能改整台裝置的亮度、離開 App 也不會恢復，所以只在 Android 調。
-  static bool get supportsWindowBrightness =>
-      defaultTargetPlatform == TargetPlatform.android;
 
   /// 開著時 `MainActivity` 攔下音量鍵、不讓系統調音量，改交給
   /// [volumeKeyListener]；關掉時音量鍵照常調音量。
   static Future<void> setVolumeKeyPaging(bool on) =>
       _invokeIgnoringMissing('setVolumeKeyPaging', on);
-
-  /// iOS 不把音量鍵交給 App，音量鍵翻頁只在 Android。
-  static bool get supportsVolumeKeys =>
-      defaultTargetPlatform == TargetPlatform.android;
 
   static ReaderVolumeKeyListener? _volumeKeyListener;
 

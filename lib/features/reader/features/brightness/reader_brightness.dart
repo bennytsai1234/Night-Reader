@@ -1,15 +1,10 @@
-import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
-
 /// 閱讀器亮度：亮度條上的一個位置（0–1）換算成背光與加暗。
 ///
 /// [dimZone] 以上調視窗背光（不改系統設定）；以下是加暗段：背光維持最低，
-/// 整個畫面再疊一層黑色，讓手機最暗時還能更暗。iOS 不能只調視窗背光，整條都是
-/// 加暗段：最上面是系統亮度，往下疊黑。
+/// 整個畫面再疊一層黑色，讓手機最暗時還能更暗。
 abstract final class ReaderBrightness {
-  /// 亮度條下方這一段是加暗段。四分之一讓背光段仍有大半條可以細調；調不了
-  /// 背光時是整條。
-  static double get dimZone =>
-      ReaderDeviceChannel.supportsWindowBrightness ? 0.25 : 1;
+  /// 亮度條下方這一段是加暗段。四分之一讓背光段仍有大半條可以細調。
+  static const double dimZone = 0.25;
 
   /// 拉到底時疊上的黑色不透明度（最暗程度），使用者在「閱讀偏好」調。
   /// 預設 60%：再暗下去，深色風格的正文就不容易分出字。
@@ -29,9 +24,8 @@ abstract final class ReaderBrightness {
     return level.clamp(0.0, 1.0).toDouble();
   }
 
-  /// [level] 對應的視窗背光（0–1）；調不了背光時是 null。
-  static double? backlightFor(double level) {
-    if (!ReaderDeviceChannel.supportsWindowBrightness) return null;
+  /// [level] 對應的視窗背光（0–1）。
+  static double backlightFor(double level) {
     final value = normalize(level);
     if (value <= dimZone) return minBacklight;
     final ratio = (value - dimZone) / (1 - dimZone);

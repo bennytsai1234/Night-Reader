@@ -51,7 +51,6 @@ import 'package:night_reader/features/reader/features/settings/comic_paper_tint.
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
-import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
 import 'package:night_reader/shared/widgets/text/steady_text_style.dart';
 import 'package:night_reader/features/reader/screen/reader_volume_keys.dart';
@@ -1223,10 +1222,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
               // 音量鍵翻頁同文字閱讀器（閱讀偏好的同一個開關）：選單、目錄
               // 開著，或漫畫還沒開好時照常調音量。
               child: ReaderVolumeKeys(
-                enabled:
-                    _settings.volumeKeyPage &&
-                    ReaderDeviceChannel.supportsVolumeKeys &&
-                    _model != null,
+                enabled: _settings.volumeKeyPage && _model != null,
                 blockers: [
                   _menu.controlsVisible,
                   _chapterPanel.shown,

@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
@@ -265,110 +264,98 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    testWidgets('清單還在滑時換看法：一格只建幾列，速度接得上，停在原本會停的地方（'
-        '${platform.name}）', (tester) async {
-      debugDefaultTargetPlatformOverride = platform;
-
-      /// 甩出去，第三格換成 [next]；傳回停在哪裡。
-      Future<double> fling(String? next) async {
-        await pumpList(tester);
-        position(tester).jumpTo(5000);
-        await tester.pumpAndSettle();
-        await tester.fling(find.byType(ListSwap), const Offset(0, -200), 2000);
+  testWidgets('清單還在滑時換看法：一格只建幾列，速度接得上，停在原本會停的地方', (tester) async {
+    /// 甩出去，第三格換成 [next]；傳回停在哪裡。
+    Future<double> fling(String? next) async {
+      await pumpList(tester);
+      position(tester).jumpTo(5000);
+      await tester.pumpAndSettle();
+      await tester.fling(find.byType(ListSwap), const Offset(0, -200), 2000);
+      await tester.pump(const Duration(milliseconds: 8));
+      await tester.pump(const Duration(milliseconds: 8));
+      if (next != null) view.value = next;
+      var speed = double.infinity;
+      var frames = 0;
+      for (var i = 0; tester.binding.hasScheduledFrame; i++) {
+        final before = position(tester).pixels;
+        built = 0;
         await tester.pump(const Duration(milliseconds: 8));
-        await tester.pump(const Duration(milliseconds: 8));
-        if (next != null) view.value = next;
-        var speed = double.infinity;
-        var frames = 0;
-        for (var i = 0; tester.binding.hasScheduledFrame; i++) {
-          final before = position(tester).pixels;
-          built = 0;
-          await tester.pump(const Duration(milliseconds: 8));
-          final moved = position(tester).pixels - before;
-          if (next != null) {
-            expect(built, lessThanOrEqualTo(4), reason: '第 $i 格');
-          }
-          if (frames == 0 && swaps > 0) frames = i;
-          if (moved == 0) continue;
-          expect(moved, greaterThan(0), reason: '第 $i 格');
-          expect(moved, lessThanOrEqualTo(speed + 0.5), reason: '第 $i 格');
-          expect(moved, greaterThan(speed.isFinite ? speed * 0.8 - 0.5 : 0));
-          speed = moved;
+        final moved = position(tester).pixels - before;
+        if (next != null) {
+          expect(built, lessThanOrEqualTo(4), reason: '第 $i 格');
         }
-        if (next != null) expect(frames, inInclusiveRange(1, 21));
-        final rest = position(tester).pixels;
-        await tester.pumpWidget(const SizedBox());
-        return rest;
+        if (frames == 0 && swaps > 0) frames = i;
+        if (moved == 0) continue;
+        expect(moved, greaterThan(0), reason: '第 $i 格');
+        expect(moved, lessThanOrEqualTo(speed + 0.5), reason: '第 $i 格');
+        expect(moved, greaterThan(speed.isFinite ? speed * 0.8 - 0.5 : 0));
+        speed = moved;
       }
+      if (next != null) expect(frames, inInclusiveRange(1, 21));
+      final rest = position(tester).pixels;
+      await tester.pumpWidget(const SizedBox());
+      return rest;
+    }
 
-      final plain = await fling(null);
-      expect(await fling('乙'), moreOrLessEquals(plain, epsilon: 5));
-      debugDefaultTargetPlatformOverride = null;
-    });
-  }
+    final plain = await fling(null);
+    expect(await fling('乙'), moreOrLessEquals(plain, epsilon: 5));
+  });
 
-  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    testWidgets('手指正在拖時換看法：一格只建幾列，換上後同一根手指接著拖，放開照樣甩得出去（'
-        '${platform.name}）', (tester) async {
-      debugDefaultTargetPlatformOverride = platform;
-
-      /// 每格拖 10 點，途中依序換成 [names]，拖完放開；傳回停在哪裡。
-      Future<double> drag(List<String> names) async {
-        await pumpList(tester);
-        position(tester).jumpTo(5000);
-        await tester.pumpAndSettle();
-        final finger = await tester.startGesture(const Offset(400, 500));
-        var time = Duration.zero;
-        for (var i = 0; i < 80; i++) {
-          final before = position(tester).pixels;
-          if (i >= 5 && i % 35 == 5 && names.length > i ~/ 35) {
-            view.value = names[i ~/ 35];
-          }
-          built = 0;
-          time += const Duration(milliseconds: 8);
-          await finger.moveBy(const Offset(0, -10), timeStamp: time);
-          await tester.pump(const Duration(milliseconds: 8));
-          if (i > 5) {
-            expect(
-              position(tester).pixels - before,
-              moreOrLessEquals(10, epsilon: 0.01),
-              reason: '第 $i 格',
-            );
-          }
-          if (names.isNotEmpty) {
-            expect(built, lessThanOrEqualTo(4), reason: '第 $i 格');
-          }
+  testWidgets('手指正在拖時換看法：一格只建幾列，換上後同一根手指接著拖，放開照樣甩得出去', (tester) async {
+    /// 每格拖 10 點，途中依序換成 [names]，拖完放開；傳回停在哪裡。
+    Future<double> drag(List<String> names) async {
+      await pumpList(tester);
+      position(tester).jumpTo(5000);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(const Offset(400, 500));
+      var time = Duration.zero;
+      for (var i = 0; i < 80; i++) {
+        final before = position(tester).pixels;
+        if (i >= 5 && i % 35 == 5 && names.length > i ~/ 35) {
+          view.value = names[i ~/ 35];
         }
-        expect(swaps, names.length);
-        if (names.isNotEmpty) expect(shownView(tester), names.last);
-        final released = position(tester).pixels;
-        await finger.up(timeStamp: time);
-        await tester.pumpAndSettle();
-        final rest = position(tester).pixels;
-        expect(rest, greaterThan(released + 100));
-        if (names.isNotEmpty) {
+        built = 0;
+        time += const Duration(milliseconds: 8);
+        await finger.moveBy(const Offset(0, -10), timeStamp: time);
+        await tester.pump(const Duration(milliseconds: 8));
+        if (i > 5) {
           expect(
-            find.textContaining('甲', skipOffstage: false),
-            findsNothing,
-            reason: '手指離開後舊的那份就拿掉',
+            position(tester).pixels - before,
+            moreOrLessEquals(10, epsilon: 0.01),
+            reason: '第 $i 格',
           );
-          expect(find.byType(ListView, skipOffstage: false), findsOneWidget);
         }
-        // 之後照常拖得動。
-        await tester.drag(find.byType(ListSwap), const Offset(0, 100));
-        await tester.pumpAndSettle();
-        expect(position(tester).pixels, lessThan(rest));
-        await tester.pumpWidget(const SizedBox());
-        return rest;
+        if (names.isNotEmpty) {
+          expect(built, lessThanOrEqualTo(4), reason: '第 $i 格');
+        }
       }
+      expect(swaps, names.length);
+      if (names.isNotEmpty) expect(shownView(tester), names.last);
+      final released = position(tester).pixels;
+      await finger.up(timeStamp: time);
+      await tester.pumpAndSettle();
+      final rest = position(tester).pixels;
+      expect(rest, greaterThan(released + 100));
+      if (names.isNotEmpty) {
+        expect(
+          find.textContaining('甲', skipOffstage: false),
+          findsNothing,
+          reason: '手指離開後舊的那份就拿掉',
+        );
+        expect(find.byType(ListView, skipOffstage: false), findsOneWidget);
+      }
+      // 之後照常拖得動。
+      await tester.drag(find.byType(ListSwap), const Offset(0, 100));
+      await tester.pumpAndSettle();
+      expect(position(tester).pixels, lessThan(rest));
+      await tester.pumpWidget(const SizedBox());
+      return rest;
+    }
 
-      final plain = await drag([]);
-      expect(await drag(['乙']), moreOrLessEquals(plain, epsilon: 1));
-      expect(await drag(['乙', '丙']), moreOrLessEquals(plain, epsilon: 1));
-      debugDefaultTargetPlatformOverride = null;
-    });
-  }
+    final plain = await drag([]);
+    expect(await drag(['乙']), moreOrLessEquals(plain, epsilon: 1));
+    expect(await drag(['乙', '丙']), moreOrLessEquals(plain, epsilon: 1));
+  });
 
   /// 第二根手指做什麼，[i] 是它碰到畫面後第幾格；傳回兩根手指各走多少。
   final seconds = <String, (double, double) Function(int i)>{

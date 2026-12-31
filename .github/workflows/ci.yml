@@ -2,7 +2,7 @@ name: CI
 
 on:
   # 開 PR 與 PR 有新推送時跑，測的是分支併進目前 beta 的樣子；做的途中推分支只是備份，不跑
-  # （ADR 0049）。合併後 beta 再跑一次，發測試版前要它通過。只改文件的 PR 與推送不跑。
+  # （ADR 0049）。合併後 beta 再跑一次；發版不等它，發版那次會自己跑同一套。只改文件的 PR 與推送不跑。
   # 全套測試只在這裡跑：本機推送前只跑 analyze 與檔名檢查（.githooks/pre-push，ADR 0049）。
   pull_request:
     paths-ignore: ["**.md", "docs/**"]

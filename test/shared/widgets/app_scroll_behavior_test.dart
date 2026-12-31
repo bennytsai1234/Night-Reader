@@ -764,7 +764,7 @@ void main() {
     for (final still in [14000, 20000, 30000, 40000]) {
       expect(await run(still), closeTo(direct, 1), reason: '晚 $still');
     }
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  });
 
   testWidgets('先走碰到邊界就停，不把清單拉出範圍', (tester) async {
     final list = await open(
@@ -834,55 +834,6 @@ void main() {
       for (final speed in [...List.filled(18, ending.first), ...ending])
         speed / 120,
     ];
-
-    testWidgets('iOS 估的速度夠快、一般算法不夠快，放開晚到也接著滑', (tester) async {
-      final steps = slowing([340, 320, 220, 150, 130, 100, 55]);
-      Future<List<double>> run(int still) async {
-        final list = await open(tester);
-        return _drag(
-          tester,
-          () => list.offset,
-          moves: steps.length,
-          distances: steps,
-          step: const Offset(0, -1),
-          still: still,
-        );
-      }
-
-      final direct = await run(1000);
-      expect(
-        direct.last - 2000,
-        greaterThan(steps.reduce((a, b) => a + b) + 10),
-      );
-      for (final still in [16000, 23000, 30000]) {
-        final path = await run(still);
-        expect(path.last, closeTo(direct.last, .1), reason: '晚 $still');
-        expect(_dip(path), greaterThan(.5), reason: '晚 $still');
-      }
-    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
-
-    testWidgets('iOS 放開也不算甩的慢拖，晚放開不多走', (tester) async {
-      final steps = [...List.filled(19, 2.0), ...List.filled(3, 2 / 3)];
-      Future<double> run(int still) async {
-        final list = await open(tester);
-        final path = await _drag(
-          tester,
-          () => list.offset,
-          moves: steps.length,
-          distances: steps,
-          step: const Offset(0, -1),
-          still: still,
-        );
-        return path.last;
-      }
-
-      final direct = await run(1000);
-      // 起步要先走一小段才算拖動，不會比手指多。
-      expect(direct - 2000, inInclusiveRange(30, 40.1));
-      for (final still in [23000, 38000]) {
-        expect(await run(still), closeTo(direct, .1), reason: '晚 $still');
-      }
-    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('放大的條漫，放開晚到也接著滑', (tester) async {
       for (final steps in [

@@ -37,7 +37,6 @@ void main() {
     final service = AppPermissionService(
       gateway: gateway,
       isAndroid: () => true,
-      isIOS: () => false,
     );
     await pumpOpener(
       tester,

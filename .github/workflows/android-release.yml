@@ -1,9 +1,9 @@
 name: Android Release
 
 on:
-  # 測試版在使用者說「發測試版」、beta 的 CI 通過後手動以 channel=beta 執行
-  # （ADR 0049）；推上 main（只會快轉到 beta 上的提交）在 pubspec 版號升到還沒發布的版本時
-  # 發正式版（ADR 0002、0049）。
+  # 一次執行做完建置、驗證與發布，不必先試跑（ADR 0049）。測試版在使用者說「發測試版」時
+  # 以 channel=beta 執行；推上 main（只會快轉到 beta 上的提交）在 pubspec 版號升到還沒發布
+  # 的版本時發正式版（ADR 0002、0049）。
   push:
     branches:
       - main
@@ -20,7 +20,7 @@ on:
           - test
         default: beta
       heavy:
-        description: 跑重型測試（發正式版前搭配 test，兩項都過才上正式版）
+        description: 加跑重型測試（正式版發布時會自己跑）。只想檢查、不發布時，channel 要選 test
         type: boolean
         default: false
 
@@ -340,6 +340,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # 只存下載的相依套件，編譯照樣從頭來。
+          cache: gradle
+
+      # Flutter 3.47.2 指定的版本，建置機沒有預裝，每次下載約 1 分 40 秒。升級 Flutter 後
+      # 版本不同時 Gradle 會自己下載，再把這裡的兩個版本改掉。
+      - name: Restore the Android NDK and CMake
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/28.2.13676358
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-ndk-28.2.13676358-cmake-3.22.1
 
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -414,13 +426,21 @@ jobs:
           retention-days: 1
 
   # 程式驗證與建置都通過才發出去：發布時打 tag、建 Release 附上 APK；只建測試 APK 時存成
-  # artifact。驗證沒過，建好的 APK 不發也不存。
+  # artifact。驗證沒過，建好的 APK 不發也不存。正式版另外要等 android-smoke 通過；測試版
+  # 不等，安裝檔檢查在發布的同時跑（android-smoke-beta），有問題再補發。
   publish-apk:
     name: Publish signed APK
     permissions:
       contents: write
-    needs: [plan-release, verify, build-release-apk]
-    if: needs.plan-release.outputs.should_build == 'true'
+    needs: [plan-release, verify, build-release-apk, android-smoke]
+    # 測試版的 android-smoke 會略過。預設條件遇到略過的工作會跟著略過，所以逐項寫明。
+    if: >-
+      !cancelled()
+      && needs.plan-release.outputs.should_build == 'true'
+      && needs.verify.result == 'success'
+      && needs.build-release-apk.result == 'success'
+      && (needs.android-smoke.result == 'success'
+      || (needs.android-smoke.result == 'skipped' && needs.plan-release.outputs.prerelease == 'true'))
     runs-on: ubuntu-latest
 
     steps:
@@ -492,145 +512,27 @@ jobs:
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           retention-days: 7
 
-  # 安裝檔和原生視窗的主機檢查。發版前先以 channel=test 驗收；
-  # 發布時仍和 publish-apk 並行。閱讀操作與資料升級由 verify 跑。
+  # 安裝檔和原生視窗的主機檢查：正式版與只建測試 APK 時先過才往下。閱讀操作與資料升級
+  # 由 verify 跑。
   android-smoke:
     name: Android smoke
     needs: [plan-release, build-release-apk]
-    if: needs.plan-release.outputs.should_build == 'true'
+    if: needs.plan-release.outputs.prerelease != 'true' && needs.plan-release.outputs.should_build == 'true'
     uses: ./.github/workflows/android-smoke.yml
     with:
       release-ref: ${{ needs.plan-release.outputs.target_sha }}
       apk-artifact: release-apk
       previous-tag: ${{ needs.plan-release.outputs.previous_tag }}
-      heavy: ${{ (needs.plan-release.outputs.publish == 'true' && needs.plan-release.outputs.prerelease != 'true') || inputs.heavy == true }}
+      heavy: ${{ needs.plan-release.outputs.publish == 'true' || inputs.heavy == true }}
 
-  # 讀者操作在 verify 跑。另在 macOS 用系統的 JavaScriptCore 檢查超時
-  # 與續跑，失敗時只擋 IPA。正式的 iOS 目標仍由 build-ios-ipa 建置。
-  ios-smoke:
-    name: JavaScriptCore host test
-    needs: plan-release
-    if: needs.plan-release.outputs.should_build == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout release source
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.plan-release.outputs.target_sha }}
-          fetch-depth: ${{ needs.plan-release.outputs.target_sha != github.sha && '0' || '1' }}
-          persist-credentials: false
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: "3.47.2"
-          channel: stable
-          cache: true
-
-      - name: Resolve dependencies
-        run: flutter pub get
-
-      - name: Check time limits and recovery with JavaScriptCore
-        # 在這個測試程序使用直譯模式，避免把 Mac 的即時編譯行為當成手機條件。
-        env:
-          JSC_useJIT: "false"
-        run: |
-          set -euo pipefail
-          probe=test/core/engine/host_rule_timeout_test.dart
-          if [[ ! -f "$probe" && "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
-            echo "補發版本尚無主機測試，沿用本次流程的案例檢查該版本的引擎"
-            git show "$GITHUB_SHA:$probe" > "$probe"
-          fi
-          flutter test --no-pub "$probe"
-
-  # 未簽章的 iOS IPA（ADR 0003）：沒有 Apple 開發者帳號，使用者自行用 AltStore／Sideloadly
-  # 簽章安裝。建置不等任何檢查，和主機檢查同時跑，建好先存成 artifact；附上去在下面的
-  # publish-ipa。
-  build-ios-ipa:
-    name: Build unsigned iOS IPA
-    needs: plan-release
-    if: needs.plan-release.outputs.should_build == 'true'
-    runs-on: macos-latest
-
-    steps:
-      - name: Checkout release source
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.plan-release.outputs.target_sha }}
-          persist-credentials: false
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: "3.47.2"
-          channel: stable
-          cache: true
-
-      - name: Resolve dependencies
-        run: flutter pub get
-
-      - name: Build unsigned iOS app
-        env:
-          BUILD_NAME: ${{ needs.plan-release.outputs.build_name }}
-          BUILD_NUMBER: ${{ needs.plan-release.outputs.build_number }}
-        run: >-
-          flutter build ios
-          --release
-          --no-codesign
-          --build-name "$BUILD_NAME"
-          --build-number "$BUILD_NUMBER"
-
-      - name: Package IPA
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          cp -R build/ios/iphoneos/Runner.app "$RUNNER_TEMP/ipa/Payload/"
-          (cd "$RUNNER_TEMP/ipa" && zip -qry night-reader-unsigned.ipa Payload)
-          test -s "$RUNNER_TEMP/ipa/night-reader-unsigned.ipa"
-
-      - name: Upload IPA for publishing
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-ipa
-          path: ${{ runner.temp }}/ipa/night-reader-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 1
-
-  # IPA 要主機檢查通過、Android 版也已發出（或測試 APK 已存好）才附上：發布時 Release
-  # 由 publish-apk 建立，這裡只補上 IPA；只建測試版時存成 artifact。iOS 建置失敗或主機
-  # 檢查沒過，都不影響已發出的 Android 版，那一版只是沒有 IPA。
-  publish-ipa:
-    name: Publish unsigned iOS IPA
-    permissions:
-      contents: write
-    needs: [plan-release, publish-apk, ios-smoke, build-ios-ipa]
-    if: needs.plan-release.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download the built IPA
-        uses: actions/download-artifact@v8
-        with:
-          name: ios-ipa
-          path: ${{ runner.temp }}/ipa
-
-      - name: Attach IPA to GitHub release
-        if: needs.plan-release.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ needs.plan-release.outputs.tag_name }}
-        run: >-
-          gh release upload "$TAG_NAME"
-          "$RUNNER_TEMP/ipa/night-reader-unsigned.ipa#night-reader-${TAG_NAME}-ios-unsigned.ipa"
-          --clobber
-
-      - name: Upload test IPA artifact
-        if: needs.plan-release.outputs.publish != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: night-reader-test-ios-unsigned
-          path: ${{ runner.temp }}/ipa/night-reader-unsigned.ipa
-          retention-days: 7
+  # 同一份檢查，測試版和發布同時跑，不擋發布。
+  android-smoke-beta:
+    name: Android smoke
+    needs: [plan-release, build-release-apk]
+    if: needs.plan-release.outputs.prerelease == 'true' && needs.plan-release.outputs.should_build == 'true'
+    uses: ./.github/workflows/android-smoke.yml
+    with:
+      release-ref: ${{ needs.plan-release.outputs.target_sha }}
+      apk-artifact: release-apk
+      previous-tag: ${{ needs.plan-release.outputs.previous_tag }}
+      heavy: ${{ inputs.heavy == true }}

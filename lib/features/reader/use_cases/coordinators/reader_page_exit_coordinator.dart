@@ -27,7 +27,7 @@ class ReaderPageExitCoordinator {
   bool _isHandlingExit = false;
 
   /// 這次閱讀已經回過一次「不加入」（按取消或點框外）：之後再按返回不再
-  /// 問，直接不加入離開。iPhone 沒有系統返回鍵，靠這個離得開。
+  /// 問，直接不加入離開。
   bool _declinedPrompt = false;
 
   Future<void> handleExitIntent({

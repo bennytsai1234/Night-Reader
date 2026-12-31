@@ -1,6 +1,6 @@
 name: flutter_tts
-description: Text to Speech plugin for Night Reader on Android and iOS.
-version: 4.2.5+nightreader.9
+description: Text to Speech plugin for Night Reader on Android.
+version: 4.2.5+nightreader.10
 publish_to: none
 
 dependencies:
@@ -12,8 +12,6 @@ flutter:
     platforms:
       android:
         package: com.eyedeadevelopment.fluttertts
-        pluginClass: FlutterTtsPlugin
-      ios:
         pluginClass: FlutterTtsPlugin
 
 environment:

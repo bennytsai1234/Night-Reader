@@ -222,7 +222,7 @@ void main() {
     expect(find.text('登入頁'), findsOneWidget);
   });
 
-  // iPhone 的網頁載不到時只回報錯誤，不會再說載完。
+  // 只回報錯誤、沒說載完時也要收掉。
   testWidgets('網頁載不到時收掉載入進度線', (tester) async {
     await open(tester);
     browser.events.progress(10);

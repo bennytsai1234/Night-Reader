@@ -516,7 +516,7 @@ void main() {
     expect(platform.calls, ['show 自動換源｜正在找替代的書源｜null']);
   });
 
-  test('without a platform (iPhone, tests on a computer) nothing is sent but '
+  test('without a platform (tests on a computer) nothing is sent but '
       'the slot still works', () {
     final quiet = BackgroundWork(platform: null);
     final job = _Job();

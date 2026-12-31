@@ -254,7 +254,7 @@ void main() {
       );
     }
 
-    // 停不下來的（iOS 的規則 JS、卡在 Dart 正規表示式裡的）一直佔著名額的
+    // 停不下來的（中斷失靈、卡在 Dart 正規表示式裡的）一直佔著名額的
     // 話，累積到上限後校驗、AI 修書源、登入全部停住。
     test(
       'a stopped worker that never exits gives its place back in time',

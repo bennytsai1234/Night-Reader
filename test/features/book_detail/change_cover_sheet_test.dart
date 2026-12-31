@@ -14,7 +14,6 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
-import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
 import 'package:night_reader/features/book_detail/widgets/cover/cover_grid_item.dart';
@@ -77,25 +76,6 @@ class _PreviewSite extends CoverSite {
     removed.add(key);
     await waitToRemove;
     files.remove(key)?.file.deleteSync();
-  }
-}
-
-/// 使用者拒絕過相簿權限的 iPhone。
-class _DeniedGateway implements AppPermissionGateway {
-  var settingsOpened = 0;
-
-  @override
-  Future<AppPermissionState> status(AppPermissionTarget target) async =>
-      AppPermissionState.permanentlyDenied;
-
-  @override
-  Future<AppPermissionState> request(AppPermissionTarget target) async =>
-      AppPermissionState.permanentlyDenied;
-
-  @override
-  Future<bool> openSystemSettings() async {
-    settingsOpened++;
-    return true;
   }
 }
 
@@ -207,33 +187,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ChangeCoverSheet), findsNothing);
     expect(find.text('放棄這次的修改？'), findsNothing);
-  });
-
-  testWidgets('相簿權限被拒時提示附「去設定」，按了打開系統設定', (tester) async {
-    final gateway = _DeniedGateway();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Scaffold(
-          body: ChangeCoverSheet(
-            bookName: '甲書',
-            author: '乙作者',
-            permissionService: AppPermissionService(
-              gateway: gateway,
-              isAndroid: () => false,
-              isIOS: () => true,
-            ),
-          ),
-        ),
-      ),
-    );
-    await coversLoaded(tester);
-    await tester.tap(find.byTooltip('從相簿選取'));
-    await tester.pumpAndSettle();
-    expect(find.text('沒有相簿權限，不能選圖片'), findsOneWidget);
-    await tester.tap(find.text('去設定'));
-    await tester.pumpAndSettle();
-    expect(gateway.settingsOpened, 1);
   });
 
   testWidgets('存過的封面排進來、套用封面時，已經在的那幾格不重建', (tester) async {

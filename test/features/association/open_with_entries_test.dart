@@ -413,38 +413,22 @@ void main() {
       expect(find.textContaining('下一步再挑要匯入哪些'), findsOneWidget);
     });
 
-    testWidgets('iPhone 的 file:// 也走同一條：TXT 匯入', (tester) async {
-      final dir = tempFolderSync();
-      final txt = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
-      final (context, shelf) = await pumpHost(tester);
-
-      await service.handleOpenedFile(context, txt.path);
-      await tester.pump();
-      expect(shelf.imported, [txt.path]);
-    });
-
     testWidgets('加入途中書被移出書架：說書已移出，不說失敗', (tester) async {
       final dir = tempFolderSync();
       final txt = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
       shelf.failure = LocalBookRemovedException();
 
-      await service.handleOpenedFile(context, txt.path);
+      await service.handleSharedMedia(context, [
+        SharedMediaFile(
+          path: txt.path,
+          type: SharedMediaType.file,
+          mimeType: 'text/plain',
+        ),
+      ]);
       await tester.pump();
 
       expect(find.text('書已移出書架'), findsOneWidget);
-    });
-
-    testWidgets('不認得的副檔名說不能開啟', (tester) async {
-      final dir = tempFolderSync();
-      final pdf = File('${dir.path}/簡章.pdf')..writeAsBytesSync([1, 2, 3]);
-      final (context, shelf) = await pumpHost(tester);
-
-      await service.handleOpenedFile(context, pdf.path);
-      await tester.pump();
-
-      expect(shelf.imported, isEmpty);
-      expect(find.textContaining('夜讀不能開啟這個檔案'), findsOneWidget);
     });
   });
 

@@ -124,7 +124,7 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
   /// 進度條的總格數，和 `BackgroundWorkService.kt` 一致。
   static const int progressMax = 1000;
 
-  /// 只有 Android 有前景服務；iOS 不讓 App 在背景跑這種工作，測試在電腦上跑。
+  /// 只有手機有前景服務，測試在電腦上跑。
   static BackgroundWorkPlatform? _defaultPlatform() =>
       !kIsWeb && Platform.isAndroid ? _MethodChannelPlatform() : null;
 

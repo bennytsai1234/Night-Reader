@@ -306,9 +306,8 @@ class CrashHandler {
     if (await latest.exists()) await latest.delete();
   }
 
-  /// 崩潰日誌與書源校驗診斷放的資料夾：Android 是 App 的外部資料夾，電腦
-  /// 接上手機就讀得到；iOS 沒有外部資料夾（問了會丟例外），放 App 的文件
-  /// 資料夾。
+  /// 崩潰日誌與書源校驗診斷放的資料夾：App 的外部資料夾，電腦接上手機
+  /// 就讀得到；拿不到時放 App 的文件資料夾。
   static Future<Directory> logDirectory() => _logDirectory();
 
   static Future<Directory> _platformLogDirectory() async =>

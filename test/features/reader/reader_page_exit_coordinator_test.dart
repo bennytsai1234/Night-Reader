@@ -3,7 +3,6 @@
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -101,9 +100,7 @@ void main() {
     expect(delegate.calls, ['persist', 'discard', 'pop']);
   });
 
-  testWidgets('iPhone 按過一次取消，再按返回就不加入直接離開、不再問', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  testWidgets('按過一次取消，再按返回就不加入直接離開、不再問', (tester) async {
     final delegate = _Delegate();
     await pumpBackButton(tester, delegate);
     await tester.tap(find.text('返回'));
@@ -116,12 +113,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('加入書架？'), findsNothing);
     expect(delegate.calls, ['persist', 'discard', 'pop']);
-    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('橫向拖過提示框（含左緣）不選任何答案', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final delegate = _Delegate();
     await pumpBackButton(tester, delegate);
     await tester.tap(find.text('返回'));
@@ -139,7 +133,6 @@ void main() {
     expect(delegate.calls, isEmpty);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('取消、點框外：留在閱讀器，不加也不清', (tester) async {

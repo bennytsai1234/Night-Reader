@@ -266,8 +266,7 @@ Future<T?> pushAppSheet<T>({
 /// 收起走 [Navigator.maybePop]：用 [PopScope] 擋住返回的面板（例如儲存中）
 /// 拉過一半放開也會彈回，不會被關掉。
 ///
-/// 內容區的捲動手感也在這裡定：不畫拉伸或發光、一律夾住不彈跳（iOS 也
-/// 一樣），面板在動時內容不會同時被拉長。
+/// 內容區的捲動手感也在這裡定：不畫拉伸或發光、一律夾住不彈跳，面板在動時內容不會同時被拉長。
 class _SheetDragRelay extends StatefulWidget {
   const _SheetDragRelay({required this.enabled, required this.child});
 

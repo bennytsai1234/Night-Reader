@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
@@ -90,15 +89,10 @@ void main() {
     }
   });
 
-  test('iPhone 用平台原有字族，匯入後深淺兩色的介面都沿用臺灣標點', () {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    final platform = Typography.material2021(platform: TargetPlatform.iOS);
+  test('介面用手機預設字族，匯入後深淺兩色都沿用臺灣標點', () {
     for (final brightness in Brightness.values) {
       final system = build(brightness: brightness).textTheme.bodyMedium!;
-      expect(system.fontFamilyFallback, [
-        platform.black.bodyMedium!.fontFamily,
-      ]);
+      expect(system.fontFamilyFallback, ['sans-serif']);
       final custom = buildAppTheme(
         AppStyle.plain,
         brightness,

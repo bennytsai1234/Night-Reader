@@ -25,18 +25,10 @@
 <p align="center"><img src="docs/readme/sources.webp" width="100%" alt="書源校驗：批次找出失效的書源，也能逐步除錯；AI 修復：用自己的 AI 服務修好壞掉的書源，校驗通過才換上，也能一次修一批；AI 建立書源：貼一個網址，自己的 AI 服務寫出書源，校驗通過才加入，付費、要登入的網站不建立；AI 找書：寫一段想看的，用自己的 AI 服務在書源裡搜尋、看詳情、讀章節、看書架與發現頁，推薦幾本並寫理由，看過沒推薦的也列出原因。夜讀不附書源，網路上搜「Legado 書源」，Android 上在書源網站點「一鍵導入」就會打開夜讀"></p>
 
 <details>
-<summary><b>iOS 怎麼裝</b></summary>
-<br>
-
-同一個 [Release](https://github.com/bennytsai1234/Night-Reader/releases/latest) 附未簽章的 `.ipa`，用 AltStore 或 Sideloadly 以自己的 Apple ID 簽章安裝，免費帳號每 7 天重簽一次。iOS 版可以用夜讀開啟 TXT、EPUB 與書源 JSON，但沒有 App 內更新與分享進 App，也沒在 iPhone 上試過。
-
-</details>
-
-<details>
 <summary><b>書源與本地書</b></summary>
 <br>
 
-夜讀不附書源，剛安裝時書架與搜尋都是空的。在 Android 上從書源網站點「一鍵導入」，或在「我的 → 書源管理」用網址、檔案、剪貼簿匯入；書源格式相容 [Legado](https://github.com/gedoor/legado)，要登入的書源照 Legado 的方式登入；Legado 的備份還原得了，書架、書源與替換規則也能和 Legado 互相匯入匯出。手邊的 TXT、EPUB 與漫畫不用書源：在書架選「加入本地書籍」，可以一次選多個 TXT、EPUB、CBZ、ZIP；漫畫資料夾（一話一個 CBZ、ZIP 或圖片資料夾）選「加入本地漫畫」。Android 與 iOS 都能貼書的網址加進書架、用夜讀開啟 TXT、EPUB；Android 上還能把別的 App 的文字分享進夜讀搜尋。
+夜讀不附書源，剛安裝時書架與搜尋都是空的。從書源網站點「一鍵導入」，或在「我的 → 書源管理」用網址、檔案、剪貼簿匯入；書源格式相容 [Legado](https://github.com/gedoor/legado)，要登入的書源照 Legado 的方式登入；Legado 的備份還原得了，書架、書源與替換規則也能和 Legado 互相匯入匯出。手邊的 TXT、EPUB 與漫畫不用書源：在書架選「加入本地書籍」，可以一次選多個 TXT、EPUB、CBZ、ZIP；漫畫資料夾（一話一個 CBZ、ZIP 或圖片資料夾）選「加入本地漫畫」。也能貼書的網址加進書架、用夜讀開啟 TXT、EPUB，或把別的 App 的文字分享進夜讀搜尋。
 
 </details>
 
@@ -44,7 +36,7 @@
 <summary><b>建置、執行與發布</b></summary>
 <br>
 
-夜讀使用 Flutter 和 Dart，套件名稱為 `com.inkpage.reader`，提供 Android arm64-v8a APK 與未簽章的 iOS IPA。
+夜讀使用 Flutter 和 Dart，套件名稱為 `com.inkpage.reader`，提供 Android arm64-v8a APK。
 
 **環境**：Flutter 3.47.2（stable，Dart 3.13）。Android 建置使用 JDK 17，跨版本測試需要 JDK 21。先安裝 Android SDK 並設定 `ANDROID_HOME`，`android/local.properties` 的 `sdk.dir` 與 `flutter.sdk` 由 Flutter 自動產生。Flutter 版本以 [CI 設定](.github/workflows/ci.yml)為準。
 
@@ -68,15 +60,15 @@ HEAVY_TESTS=1 bash tool/test-local.sh        # 加入長時間操作，失敗時
 python3 -B tool/check_apk.py --apk 新版.apk --previous 前版.apk
 ```
 
-- 本機驗收會讀寫暫存書庫，從空書架改偏好、匯入 TXT、翻到第二章，經過舊資料結構升級與重開，再檢查進度、正文與錯誤紀錄。原生視窗另在 Android API 24、32、33、37 的函式庫上驗證。另有規則逾時與續跑檢查，Linux 使用 QuickJS，macOS 使用 JavaScriptCore。
+- 本機驗收會讀寫暫存書庫，從空書架改偏好、匯入 TXT、翻到第二章，經過舊資料結構升級與重開，再檢查進度、正文與錯誤紀錄。原生視窗另在 Android API 24、32、33、37 的函式庫上驗證。另有規則逾時與續跑檢查。
 - 安裝檔檢查可單獨執行，也可把相同參數交給 `tool/test-local.sh`。指定前版時，會核對兩份 APK 的簽署者與版本順序。只接受相同的一組簽署者，同版本號可以覆蓋。這些檢查不會安裝 App，無法判斷特定系統的安裝提示、原生啟動或螢幕實際顯示時間。
 - `flutter analyze` 與 `dart format` 要乾淨。CI 在 PR 上跑受影響的測試、推上 `beta` 時跑全部，僅改 Markdown 或 `docs/` 時略過。發正式版前跑完整範圍，並另核對上個正式版的更新條件。
 
 **本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章金鑰時，release 會退回用 debug 金鑰簽，不能當正式版發。
 
-**分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上通過發版前完整檢查的提交，用來發正式版。
+**分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上升版號的提交，用來發正式版，完整檢查通過才發布。
 
-正式版本與測試版都可從 [GitHub Releases](https://github.com/bennytsai1234/Night-Reader/releases) 下載。建置設定見 [Android 與 iOS 發布流程](.github/workflows/android-release.yml)。
+正式版本與測試版都可從 [GitHub Releases](https://github.com/bennytsai1234/Night-Reader/releases) 下載。建置設定見 [Android 發布流程](.github/workflows/android-release.yml)。
 
 </details>
 

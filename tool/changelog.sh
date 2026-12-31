@@ -33,8 +33,8 @@ set -eu
 is_app_path() {
   case $1 in
     *.md | docs/* | website/* | test/* | dart_test.yaml | analysis_options.yaml | \
-      .gitignore | android/.gitignore | ios/.gitignore | .gitattributes | .githooks/* | tool/* | \
-      android/app/src/test/* | .github/workflows/android-smoke.yml | .github/workflows/ios-speech.yml | \
+      .gitignore | android/.gitignore | .gitattributes | .githooks/* | tool/* | \
+      android/app/src/test/* | .github/workflows/android-smoke.yml | \
       .github/workflows/ci.yml | .github/workflows/pr-title.yml | \
       .github/workflows/beta-state.yml | .github/workflows/website-deploy.yml) return 1 ;;
   esac
@@ -69,7 +69,7 @@ app_files() {
 $files"
   done
   # 只留整段比起來還有差異的檔案：改了又改回來的不算。
-  printf '%s\n' "$touched" | app_paths | sort -u | CHANGED=$changed awk '
+  printf '%s\n' "$touched" | app_paths | LC_ALL=C sort -u | CHANGED=$changed awk '
     BEGIN { n = split(ENVIRON["CHANGED"], lines, "\n"); for (i = 1; i <= n; i++) keep[lines[i]] = 1 }
     $0 in keep
   '

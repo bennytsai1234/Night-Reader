@@ -88,7 +88,7 @@ abstract final class BlockingCall {
   /// 規則自己不能接住、要照丟的錯誤（同 Legado 失敗時先 `ensureActive()`）：
   /// 這裡不能停住、所在的工作被取消、規則碰到上限、網路回應太大，或等網站
   /// 等過了這一段的時限（[RuleJsBudget]）。`java.ajax` 這類把請求失敗改成
-  /// 錯誤文字的呼叫照丟這些，不然停不下 JS 的平台（iOS）上規則會一直跑下去。
+  /// 錯誤文字的呼叫照丟這些，不然規則會一直跑下去。
   static bool mustPropagate(Object error) =>
       error is BlockingCallUnavailable ||
       error is ResourceLimitException ||

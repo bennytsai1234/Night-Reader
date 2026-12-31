@@ -23,7 +23,7 @@ final _quoted = RegExp(r'''['"]([^'"]+)['"]''');
 /// 字串裡的專案路徑；遇到 `$` 內插就取前面那一段。`test` 是常見的字，只有
 /// `Directory('test')` 才當成掃整個資料夾。
 final _pathInString = RegExp(
-  r'''['"]((?:lib|test|assets|android|ios|third_party|tool|website|docs|\.github)/[^'"$\s]*|lib(?=['"])|(?<=Directory\(['"])test(?=['"])|[\w.-]+\.(?:yaml|lock|md)(?=['"]))''',
+  r'''['"]((?:lib|test|assets|android|third_party|tool|website|docs|\.github)/[^'"$\s]*|lib(?=['"])|(?<=Directory\(['"])test(?=['"])|[\w.-]+\.(?:yaml|lock|md)(?=['"]))''',
 );
 
 /// 受影響的測試檔；要跑全部時 [tests] 是全部，[reason] 寫是哪個檔造成的。

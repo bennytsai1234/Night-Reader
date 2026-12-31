@@ -90,8 +90,8 @@ class _Blank {
   const _Blank();
 }
 
-/// 一份清單自己的捲動。畫面上的那份同時掛在頁面的 [PrimaryScrollController]，
-/// iOS 點狀態列照樣捲回頂端。
+/// 一份清單自己的捲動。畫面上的那份同時掛在頁面的
+/// [PrimaryScrollController]。
 class _LayerController extends ScrollController {
   _LayerController(double from) : super(initialScrollOffset: from);
 

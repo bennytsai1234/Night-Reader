@@ -20,7 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 交給 Android 的那一半：長按桌面圖示的捷徑（`ContinueShortcut.kt`）。
 abstract interface class ContinueShortcutPlatform {
-  /// 只有 Android 有；iPhone 與測試用的電腦回 null。
+  /// 測試用的電腦回 null。
   static ContinueShortcutPlatform? ofDevice() =>
       !kIsWeb && Platform.isAndroid ? _MethodChannelPlatform() : null;
 

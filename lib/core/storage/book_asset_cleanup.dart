@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../database/dao/book_dao.dart';
@@ -56,8 +55,8 @@ class BookAssetCleanup {
     return File(saved);
   }
 
-  /// 只接收相簿選圖器本次交回的那個路徑。Android 交回私有快取目錄下
-  /// 的獨立子目錄，iOS 交回系統暫存目錄下的單檔。絕不依副檔名掃整個相簿。
+  /// 只接收相簿選圖器本次交回的那個路徑，在私有快取目錄下的獨立子目錄。
+  /// 絕不依副檔名掃整個相簿。
   static Future<void> releasePickerCopy(String path, Book book) async {
     if (!_plainPath(path) ||
         !{
@@ -75,31 +74,17 @@ class BookAssetCleanup {
       final file = File(path);
       final folder = file.parent;
       if (!await _directory(folder)) return;
-      switch (defaultTargetPlatform) {
-        case TargetPlatform.android:
-          final temp = await AppStoragePaths.temporaryDir();
-          if (!await _directory(temp) ||
-              !p.equals(folder.parent.path, temp.path) ||
-              !RegExp(
-                r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$',
-              ).hasMatch(p.basename(folder.path))) {
-            return;
-          }
-          await file.delete();
-          if (await folder.list(followLinks: false).isEmpty) {
-            await folder.delete();
-          }
-        case TargetPlatform.iOS:
-          if (!p.basename(path).startsWith('image_picker_') ||
-              !await FileSystemEntity.identical(
-                folder.path,
-                Directory.systemTemp.path,
-              )) {
-            return;
-          }
-          await file.delete();
-        default:
-          return;
+      final temp = await AppStoragePaths.temporaryDir();
+      if (!await _directory(temp) ||
+          !p.equals(folder.parent.path, temp.path) ||
+          !RegExp(
+            r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$',
+          ).hasMatch(p.basename(folder.path))) {
+        return;
+      }
+      await file.delete();
+      if (await folder.list(followLinks: false).isEmpty) {
+        await folder.delete();
       }
     } on FileSystemException catch (error, stack) {
       AppLog.e('回收選圖暫存失敗', error: error, stackTrace: stack);

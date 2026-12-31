@@ -58,7 +58,7 @@ class JsEngine {
     _start();
   }
 
-  /// QuickJS 的記憶體上限（iOS 的 JavaScriptCore 用系統自己的，沒有上限）。
+  /// QuickJS 的記憶體上限。
   /// 圖片解密把整張圖以 JS 陣列交給規則：2026-12-02 在 Linux 量到解一張
   /// 1 MiB 的圖（逐位元組運算或 AES）要 18～20 MiB，約圖的 20 倍。照 issue
   /// 的量級取 256 MiB：8 MiB 的圖解得開（漫畫一張圖多在 2 MiB 內，條漫長圖
@@ -74,20 +74,13 @@ class JsEngine {
   /// 10 MiB 的圖。
   static const int _bytesPerLiteralChar = 7;
 
-  /// 測試換成假的執行環境；null 時用平台的（iOS 是 JavaScriptCore，其他
-  /// 平台是 QuickJS）。
-  @visibleForTesting
-  static JavascriptRuntime Function()? runtimeFactory;
-
   /// 建起 JS 環境。建不起來時（測試環境沒有函式庫）[evaluate] 回傳模擬結果。
   void _start() {
     try {
       // 不開 JS 引擎自己的 XMLHttpRequest、fetch：它們直接連線，不經書源
       // 的連線設定與區域網路的檢查（ADR 0089）；Legado 的 Rhino 也沒有。
       // 規則用 `java.ajax` 這類發請求。
-      _runtime =
-          runtimeFactory?.call() ??
-          getJavascriptRuntime(xhr: false, memoryLimit: memoryLimit);
+      _runtime = getJavascriptRuntime(xhr: false, memoryLimit: memoryLimit);
       _isAvailable = true;
       _extensions = JsExtensions(
         _runtime!,
@@ -95,10 +88,10 @@ class JsEngine {
         ruleContext: _ruleContext,
       );
       _extensions!.inject();
-      final helpers = _runtime!.evaluate(_ruleGlobalsHelpers);
+      _runtime!.evaluate(_ruleGlobalsHelpers);
       // 在碰到上限的規則裡建的（規則經 `java.getString` 這類建新的規則）：
       // 上面這幾段沒跑完，第一次用之前重建。
-      _broken = helpers.isTimeLimit || JsDeadline.passed;
+      _broken = JsDeadline.passed;
     } catch (e) {
       // Library not available in some test environments
       AppLog.e('JS Engine init error: $e', error: e);
@@ -169,9 +162,6 @@ class JsEngine {
       _injectContext(context);
       _ensureSourceJsLibLoaded();
       final result = _evaluateRuleScript(normalizedJs, budget);
-      // 被 JavaScriptCore 的時限停下：和 QuickJS 跑過頭一樣算執行太久。
-      // 時限可能比 [JsDeadline] 早幾毫秒到，不看 [JsDeadline.passed]。
-      if (result.isTimeLimit) budget.exceed(RuleJsLimit.time);
       // 規則自己接住了上限的錯誤（巢狀的規則、要等的呼叫丟的）也算。
       if (_outOfMemory(result)) budget.exceed(RuleJsLimit.memory);
       budget.check();
@@ -238,8 +228,6 @@ class JsEngine {
       return;
     }
     final result = _runtime!.evaluate(resolved);
-    // 被 JavaScriptCore 的時限停下（時限到了、或上一次的還沒清掉）。
-    if (result.isTimeLimit) RuleJsBudget.exceedCurrent(RuleJsLimit.time);
     if (result.isError) {
       AppLog.e('JsEngine source jsLib load error: ${result.stringResult}');
       return;
@@ -396,7 +384,6 @@ globalThis.__lrStartedRule = -1;
     // 要先開始才跑得到，所以用「大於等於」判斷。碰到時間或記憶體上限的
     // 不改走：再跑一次一樣碰到，`__lrStartedRule` 也不能再問這個 runtime。
     if (!result.isError ||
-        result.isTimeLimit ||
         budget.exceeded != null ||
         JsDeadline.passed ||
         _outOfMemory(result) ||
@@ -498,8 +485,6 @@ globalThis.__lrStartedRule = -1;
       RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
     }
     final batch = _runtime!.evaluate(script);
-    // 被 JavaScriptCore 的時限停下，後面不必再逐句寫一次。
-    if (batch.isTimeLimit) RuleJsBudget.exceedCurrent(RuleJsLimit.time);
     if (!batch.isError) return;
     // 用光記憶體的 runtime 不再碰（逐句再寫一次就是再解析一次）。很大的
     // 一段失敗也一樣：解析時用光記憶體，QuickJS 有時回報成語法錯誤。

@@ -275,8 +275,7 @@ bool _sendable(Object task) {
 ///
 /// 書源 isolate 是常駐的 worker；書源校驗每個書源開一個，逾時就結束它。
 /// 結束時手上的工作立刻以失敗結束，正在跑的規則 JS 在下一個檢查點停下，
-/// isolate 等這段程式回到 Dart 才結束（見 [kill]）；iOS 的規則 JS 停不下來，
-/// 等它自己跑完。還沒真的結束的臨時 worker 有上限（[maxTemporaryWorkers]）。
+/// isolate 等這段程式回到 Dart 才結束（見 [kill]）；停不下來的等它自己跑完。還沒真的結束的臨時 worker 有上限（[maxTemporaryWorkers]）。
 final class SourceWorker {
   SourceWorker._(
     this._isolate,
@@ -305,13 +304,13 @@ final class SourceWorker {
 
   /// [kill] 時舉起，worker 裡正在跑的規則 JS 在下一個檢查點停下、回到 Dart，
   /// isolate 才結束得了（寫成無窮迴圈的也是）。由主 isolate 建立與擁有，
-  /// isolate 真的結束後才釋放。規則 JS 停不下來的平台（iOS）是 null。
+  /// isolate 真的結束後才釋放。函式庫不支援中斷時（部分測試環境）是 null。
   final JsInterruptFlag? _interrupt;
 
   /// worker 正在跑的規則 JS 最晚該停的時間與工作編號（書源 isolate 寫，
   /// [RuleJsBudget.onCompute]）。看門狗（[_watchdog]）讀它：過了
-  /// [watchdogGrace] 還在跑，就是停不下來（iOS 的 JavaScriptCore 不能中途停，
-  /// QuickJS 的中斷失靈時也一樣），換掉整條 worker。網路 isolate 是 null。
+  /// [watchdogGrace] 還在跑，就是停不下來（QuickJS 的中斷失靈，或卡在
+  /// Dart 的正規表示式裡），換掉整條 worker。網路 isolate 是 null。
   final JsRunWatch? _watch;
   Timer? _watchdog;
 
@@ -386,9 +385,8 @@ final class SourceWorker {
   @visibleForTesting
   static int maxTemporaryWorkers = 12;
 
-  /// 被結束的臨時 worker 最多佔名額多久。規則 JS 停不下來時（iOS 的
-  /// JavaScriptCore 不能中途停；卡在 Dart 的正規表示式裡也停不了）它永遠
-  /// 不結束，一直佔著的話，累積到上限後校驗、AI 修書源、登入全部停住、沒有
+  /// 被結束的臨時 worker 最多佔名額多久。停不下來時（中斷失靈、卡在 Dart 的
+  /// 正規表示式裡）它永遠不結束，一直佔著的話，累積到上限後校驗、AI 修書源、登入全部停住、沒有
   /// 提示；到時就記下來、讓出名額，那條 isolate 照樣留著。
   @visibleForTesting
   static Duration stuckWorkerGrace = const Duration(seconds: 60);

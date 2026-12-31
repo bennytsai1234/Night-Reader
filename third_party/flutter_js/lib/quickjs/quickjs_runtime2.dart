@@ -49,21 +49,18 @@ final class JsInterruptFlag {
 
   void free() => calloc.free(_flag);
 
-  /// 這個平台的 JS 能不能中途停下：iOS 的 JavaScriptCore 與 Windows 測試用
-  /// 的 QuickJS 函式庫不行。
-  static bool get supported => !Platform.isIOS && jsInterruptSupported;
+  /// 載入的 QuickJS 能不能中途停下：Windows 測試用的函式庫不行。
+  static bool get supported => jsInterruptSupported;
 
-  /// 這個平台的 JS 能不能限制記憶體（`memoryLimit`）：iOS 的 JavaScriptCore
-  /// 與 Windows 測試用的 QuickJS 函式庫不行。
-  static bool get memoryLimitSupported =>
-      !Platform.isIOS && jsMemoryLimitSupported;
+  /// 載入的 QuickJS 能不能限制記憶體（`memoryLimit`）：Windows 測試用的
+  /// 函式庫不行。
+  static bool get memoryLimitSupported => jsMemoryLimitSupported;
 }
 
 /// 一個 isolate 裡正在跑的 JS 最晚該在什麼時候停下（[stopBy]）與它屬於
 /// 哪件工作（[owner]），放在原生記憶體：跑 JS 的 isolate 寫，另一個 isolate
-/// 讀。那個 isolate 卡在 JS 裡時傳不出任何訊息，讀的一邊照樣看得到；停不下
-/// JS 的平台（iOS 的 JavaScriptCore）靠它在時間過了很久之後換掉整條
-/// isolate。
+/// 讀。那個 isolate 卡在 JS 裡時傳不出任何訊息，讀的一邊照樣看得到；JS 停不
+/// 下來時，靠它在時間過了很久之後換掉整條 isolate。
 ///
 /// 由建立它的 isolate 擁有；用它的 isolate 都結束之後才能 [free]。
 final class JsRunWatch {
@@ -102,22 +99,16 @@ final class JsRunWatch {
 
 /// 這個 isolate 裡跑的 JS 的截止時間：過了之後，正在跑的 QuickJS 在下一個
 /// 檢查點丟出不能被接住的錯誤、回到 Dart（同 [JsInterruptFlag]），之後的
-/// evaluate 直接失敗，到 [clear] 為止。iOS 的 JavaScriptCore 用系統的執行
-/// 時限（[JscExecutionTimeLimit]）：時限到就無條件停下正在跑的 JS；函式庫
-/// 沒有那個私有符號時（[JscExecutionTimeLimit.supported] 為 false），只擋得住
-/// 之後的 evaluate，正在跑的 JS 照舊由看門狗換掉整條書源 isolate。
+/// evaluate 直接失敗，到 [clear] 為止。
 abstract final class JsDeadline {
-  /// 從現在起再過 [remaining] 就停。JavaScriptCore 的時限也是這個 isolate
-  /// 裡全部活著的執行環境一起設。
+  /// 從現在起再過 [remaining] 就停。
   static void set(Duration remaining) {
     jsInterruptDeadline =
         jsClock.elapsedMicroseconds + remaining.inMicroseconds;
-    JscExecutionTimeLimit.apply(remaining);
   }
 
   static void clear() {
     jsInterruptDeadline = null;
-    JscExecutionTimeLimit.apply(null);
   }
 
   static bool get passed {
