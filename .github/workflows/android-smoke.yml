@@ -124,6 +124,17 @@ jobs:
           cache: true
 
       - run: flutter pub get --enforce-lockfile
+
+      # 各版 Android 的測試函式庫約 1 GB。每次重抓會被 Maven 以 429 擋下，測試還沒開始就失敗。
+      - name: Restore the Android test libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.m2/repository/org/robolectric
+          key: android-host-tests-${{ hashFiles('pubspec.lock', 'android/**/*.gradle.kts', 'android/app/src/test/**') }}
+          restore-keys: android-host-tests-
+
       - name: Check Android API boundaries
         working-directory: android
         env:
