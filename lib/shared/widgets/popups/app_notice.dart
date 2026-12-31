@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -837,6 +838,27 @@ class NoticeLayer extends StatelessWidget {
   }
 }
 
+/// 只有提示長條接得到點擊，兩旁空著的地方穿過去給底下的頁面。
+class _NoticeHitArea extends SingleChildRenderObjectWidget {
+  const _NoticeHitArea({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNoticeHitArea();
+}
+
+class _RenderNoticeHitArea extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final probe = BoxHitTestResult();
+    if (!super.hitTest(probe, position: position)) return false;
+    final onNotice = probe.path.any(
+      (entry) => entry.target is _RenderNoticeFrame,
+    );
+    return onNotice && super.hitTest(result, position: position);
+  }
+}
+
 class _NoticeLayerBox extends SingleChildRenderObjectWidget {
   const _NoticeLayerBox({required super.child});
 
@@ -845,7 +867,7 @@ class _NoticeLayerBox extends SingleChildRenderObjectWidget {
 }
 
 /// 面板上那一層：整層平移到頁面上那一份的位置，只讓提示本身接點擊。
-class _RenderNoticeLayer extends RenderProxyBox {
+class _RenderNoticeLayer extends _RenderNoticeHitArea {
   Offset _shift = Offset.zero;
   final _frames = <_RenderNoticeFrame>{};
 
@@ -885,16 +907,6 @@ class _RenderNoticeLayer extends RenderProxyBox {
       hitTest: (result, position) => child.hitTest(result, position: position),
     );
   }
-
-  @override
-  bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    final probe = BoxHitTestResult();
-    if (!super.hitTest(probe, position: position)) return false;
-    final onNotice = probe.path.any(
-      (entry) => entry.target is _RenderNoticeFrame,
-    );
-    return onNotice && super.hitTest(result, position: position);
-  }
 }
 
 /// SnackBar 內建的淡入擠在整段的 40% 到 60%，曲線又陡，畫面上是一幀跳到
@@ -927,10 +939,20 @@ class _NoticeBar extends SnackBar {
       persist: persist,
       dismissDirection: dismissDirection,
       animation: _InPlace(newAnimation),
-      content: _NoticeMotion(
-        notice: notice,
-        animation: newAnimation,
-        child: content,
+      // 平板上收在內容欄裡，和卡片、分頁列左右切齊。限在換頁時會飛的這一段
+      // 裡面，照當下的寬度排：飛的途中轉向或改視窗大小也不會被擠掉。
+      content: Align(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: ReadableWidth.maxWidth - AppGrouped.margin * 2,
+          ),
+          child: _NoticeMotion(
+            notice: notice,
+            animation: newAnimation,
+            child: content,
+          ),
+        ),
       ),
     );
   }
@@ -993,17 +1015,32 @@ class _CoverableSnackBarState extends State<SnackBar> {
   @override
   Widget build(BuildContext context) {
     if (!_built) return const SizedBox.shrink();
+    // SnackBar 會再讓出兩側的系統區，和內容欄的留白疊在一起就偏離中央；
+    // 內容欄已經讓得夠的那一段不重複留。
     final inset = Theme.of(context).snackBarTheme.insetPadding;
-    return SnackBar(
-      // 平板上收在內容欄裡，和卡片、分頁列左右切齊。
-      margin: inset == null ? null : inset + ReadableWidth.insetOf(context),
-      padding: widget.padding,
-      backgroundColor: widget.backgroundColor,
-      clipBehavior: widget.clipBehavior,
-      persist: widget.persist,
-      dismissDirection: widget.dismissDirection,
-      animation: widget.animation,
-      content: widget.content,
+    final system = MediaQuery.paddingOf(context);
+    final side = ReadableWidth.sideOf(MediaQuery.sizeOf(context).width);
+    return MediaQuery.removePadding(
+      context: context,
+      removeLeft: inset != null,
+      removeRight: inset != null,
+      child: _NoticeHitArea(
+        child: SnackBar(
+          margin: inset?.add(
+            EdgeInsets.only(
+              left: math.max(0, system.left - side),
+              right: math.max(0, system.right - side),
+            ),
+          ),
+          padding: widget.padding,
+          backgroundColor: widget.backgroundColor,
+          clipBehavior: widget.clipBehavior,
+          persist: widget.persist,
+          dismissDirection: widget.dismissDirection,
+          animation: widget.animation,
+          content: widget.content,
+        ),
+      ),
     );
   }
 }
