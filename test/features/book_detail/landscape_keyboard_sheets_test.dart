@@ -475,8 +475,21 @@ void main() {
       };
     }
 
+    double offset(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(CustomScrollView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position
+        .pixels;
+
     bool focused(WidgetTester tester) => tester
-        .widget<EditableText>(find.byType(EditableText))
+        // 剛轉成橫拿、鍵盤還是直拿的高度時，面板可能一點高度都沒有。
+        .widget<EditableText>(find.byType(EditableText, skipOffstage: false))
         .focusNode
         .hasFocus;
 
@@ -558,6 +571,53 @@ void main() {
       expect(shownRows(tester).values.first, top);
     });
 
+    testWidgets('橫拿開鍵盤自動捲到篩選框，沒拖過收鍵盤就回到頁首，拖過就不動', (tester) async {
+      screen(tester, landscape);
+      await openSourceSheet(tester);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      for (final height in [100.0, 200.0, 230.0]) {
+        await keyboard(tester, height);
+      }
+      expect(offset(tester), greaterThan(0));
+      expect(visible(tester, find.byType(TextField), 390 - 230), isTrue);
+      var last = offset(tester);
+      for (var height = 230.0; height >= 0; height -= 23) {
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await tester.pump(const Duration(milliseconds: 16));
+        // 跟著鍵盤一路往回，不來回跳，篩選框也沒被蓋住。
+        expect(offset(tester), lessThanOrEqualTo(last));
+        expect(last - offset(tester), lessThanOrEqualTo(23.01));
+        expect(visible(tester, find.byType(TextField), 390 - height), isTrue);
+        last = offset(tester);
+      }
+      expect(offset(tester), 0);
+      expect(visible(tester, find.byTooltip('重新搜尋'), 390), isTrue);
+
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await keyboard(tester, 230);
+      await dragUp(tester, 330);
+      final kept = offset(tester);
+      await keyboard(tester, 0);
+      expect(offset(tester), kept);
+    });
+
+    testWidgets('橫拿時改了篩選字，轉回直拿從結果的開頭看起', (tester) async {
+      await openTyping(tester, portrait);
+      await dragUp(tester, 120);
+      await tester.tap(find.byType(TextField));
+      await keyboard(tester, 336);
+      for (final drag in [false, true]) {
+        await turn(tester, landscape, [200, 230]);
+        if (drag) await dragUp(tester, 330);
+        await tester.enterText(find.byType(TextField), drag ? '書源1' : '書源');
+        await tester.pump(const Duration(milliseconds: 300));
+        await turn(tester, portrait, [336]);
+        expect(offset(tester), 0, reason: '拖過：$drag');
+      }
+    });
+
     testWidgets('轉橫拿後自己拖過，轉回直拿接著看到的那一筆', (tester) async {
       await openTyping(tester, portrait);
       await turn(tester, landscape, [200, 230]);
@@ -583,6 +643,7 @@ void main() {
       (const Size(360, 640), 1.5, 300.0),
       (const Size(390, 844), 2.0, 380.0),
       (const Size(412, 915), 2.0, 320.0),
+      (const Size(360, 640), 1.0, 330.0),
     ]) {
       final name = '${size.width.toInt()}×${size.height.toInt()}、字級 $scale';
 
@@ -611,6 +672,87 @@ void main() {
             );
           },
         );
+      });
+
+      /// 標題整個看得到、「重新搜尋」點得到。
+      void expectHeader(WidgetTester tester, double bottom, String when) {
+        expect(
+          visible(tester, find.text('更換來源'), bottom),
+          isTrue,
+          reason: when,
+        );
+        expect(
+          visible(tester, find.byTooltip('重新搜尋'), bottom),
+          isTrue,
+          reason: when,
+        );
+      }
+
+      for (final (how, heights) in [
+        ('分兩段升起', [200.0, 230.0]),
+        ('直接到位', [230.0]),
+        ('先留著直拿的高度', [height, 230.0]),
+      ]) {
+        testWidgets('$name：轉橫拿時鍵盤$how，轉回來與收鍵盤後都看得到頁首，'
+            '來回三次都一樣', (tester) async {
+          await open(tester);
+          await tester.tap(find.byType(TextField));
+          await tester.pump();
+          await keyboard(tester, height);
+          final before = offset(tester);
+          expectHeader(tester, size.height - height, '轉之前');
+          for (var round = 0; round < 3; round++) {
+            await turn(
+              tester,
+              size.flipped,
+              heights,
+              each: (_) => expect(focused(tester), isTrue),
+            );
+            expect(
+              visible(tester, find.byType(TextField), size.width - 230),
+              isTrue,
+            );
+            // 換回來的第一格就在對的位置。
+            await turn(tester, size, [
+              height,
+            ], each: (_) => expect(offset(tester), before));
+            expect(offset(tester), before, reason: '第 $round 次');
+            expectHeader(tester, size.height - height, '第 $round 次');
+            expect(focused(tester), isTrue);
+          }
+          await keyboard(tester, 0);
+          expect(offset(tester), before);
+          expectHeader(tester, size.height, '收鍵盤後');
+        });
+      }
+
+      testWidgets('$name：橫拿時拖過，轉回來接著看到的那一筆，收鍵盤也不拉回去', (tester) async {
+        await open(tester);
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        await keyboard(tester, height);
+        await turn(tester, size.flipped, [200, 230]);
+        // 字最大時結果在很下面，拖到看得到為止。
+        for (var i = 0; i < 20 && (i < 1 || shownRows(tester).isEmpty); i++) {
+          await dragUp(tester, 200);
+        }
+        double covered() =>
+            tester.getRect(find.byType(TextField)).bottom +
+            AppGrouped.sectionGap -
+            shownRows(tester).values.first;
+        final seen = shownRows(tester).keys.first;
+        final hidden = covered();
+        await turn(tester, size, [height]);
+        expect(shownRows(tester).keys.first, seen);
+        expect(covered(), closeTo(hidden, 0.5));
+        final kept = offset(tester);
+        for (var h = height; h >= 0; h -= 30) {
+          await keyboard(tester, h);
+          expect(offset(tester), closeTo(kept, 0.01), reason: '鍵盤 $h');
+        }
+        await keyboard(tester, 0);
+        expect(offset(tester), closeTo(kept, 0.01));
+        expect(shownRows(tester).keys.first, seen);
       });
 
       testWidgets('$name：拖著結果時鍵盤逐格收起，版面不在手指下換掉', (tester) async {

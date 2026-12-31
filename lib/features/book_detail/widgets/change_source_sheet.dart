@@ -261,7 +261,9 @@ class _ChangeSourceContent extends StatefulWidget {
 
 class _ChangeSourceContentState extends State<_ChangeSourceContent>
     with HiddenFirstFrame {
-  final TextEditingController _filterController = TextEditingController();
+  late final TextEditingController _filterController = TextEditingController()
+    ..addListener(_onFilterText);
+  String _filterText = '';
   bool _isSwitchingSource = false;
 
   /// 單章借源打開了目錄的那個書源；null 時列書源。
@@ -310,8 +312,16 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
           maxHeightFactor: _heightFactor,
         );
     _scroll
+      ..screen = media.size
       ..compact = _compact
       ..keyboard = media.viewInsets.bottom > 0;
+  }
+
+  /// 游標移動也會通知，字真的變了才算改了篩選。
+  void _onFilterText() {
+    if (_filterController.text == _filterText) return;
+    _filterText = _filterController.text;
+    _scroll.filterChanged();
   }
 
   @override
