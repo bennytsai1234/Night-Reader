@@ -11,8 +11,8 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 
 import '../../../support/opener.dart';
 
-/// 一格畫面：像素，與要整塊合成的圖層有幾張。
-typedef _Shot = ({Uint8List pixels, int blended});
+/// 一格畫面：像素、要整塊混色的圖層有幾張，與全部圖層有幾張。
+typedef _Shot = ({Uint8List pixels, int blended, int layers});
 
 /// [GroupedListView.paintsRowsAhead]：每一列建好就在骨架底下先畫，讀者看到的、
 /// 點得到的、讀屏念得到的都和換場才畫一樣。
@@ -60,9 +60,11 @@ void main() {
     final view = tester.binding.renderViews.first;
     final layer = view.debugLayer! as OffsetLayer;
     var blended = 0;
+    var layers = 0;
     void count(Layer? at) {
       for (; at != null; at = at.nextSibling) {
-        // 完全不透明的透明度圖層直接畫，不必整塊合成。
+        layers++;
+        // 完全不透明的透明度圖層直接畫，不必整塊混色。
         if (at is OpacityLayer && at.alpha != 255 ||
             at is ShaderMaskLayer ||
             at is BackdropFilterLayer) {
@@ -79,7 +81,7 @@ void main() {
       image.dispose();
       return data!.buffer.asUint8List();
     }))!;
-    return (pixels: pixels, blended: blended);
+    return (pixels: pixels, blended: blended, layers: layers);
   }
 
   for (final (name, brightness, still) in [
@@ -87,7 +89,7 @@ void main() {
     ('深色', Brightness.dark, false),
     ('系統關閉動畫', Brightness.light, true),
   ]) {
-    testWidgets('$name：從推入到換場播完，每一格和換場才畫逐像素相同，也不多疊圖層', (tester) async {
+    testWidgets('$name：從推入到換場播完，每一格和換場才畫逐像素相同，沒有多出要整塊混色的圖層', (tester) async {
       if (still) {
         tester.platformDispatcher.accessibilityFeaturesTestValue =
             const FakeAccessibilityFeatures(disableAnimations: true);
@@ -117,8 +119,11 @@ void main() {
           isTrue,
           reason: '第 $i 格的畫面',
         );
-        expect(shot.blended, before[i].blended, reason: '第 $i 格的圖層');
+        expect(shot.blended, before[i].blended, reason: '第 $i 格要混色的圖層');
       }
+      // 每一列各自一層，換場後也留著：最多多出定位與繪圖各一張，不混色。
+      final added = after.last.layers - before.last.layers;
+      expect(added, inInclusiveRange(1, 12 * 2));
     });
   }
 

@@ -750,7 +750,8 @@ class _EntranceSlotState extends State<_EntranceSlot> {
 
   _Prebuild? _waitingOn;
 
-  /// 在骨架底下先畫的列各自一層：下一列建好時，畫過的不重畫。
+  /// 在骨架底下先畫的列各自一層：下一列建好時，畫過的不重畫。圖層變多但不混色；
+  /// 換場後照留著，拿掉的話同一張卡片的列要跟著重畫。
   late final bool _ownPaint =
       _PrebuildScope.maybeOf(context)?.paintsAhead ?? false;
 
