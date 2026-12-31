@@ -232,6 +232,7 @@ void main() {
               required onFinished,
               required awaitingRecheck,
               required onAwaitingRecheck,
+              required onUnsaved,
             }) => check.check(
               urls,
               doneBefore: doneBefore,
@@ -239,6 +240,7 @@ void main() {
               onFinished: onFinished,
               awaitingRecheck: awaitingRecheck,
               onAwaitingRecheck: onAwaitingRecheck,
+              onUnsaved: onUnsaved,
             ),
         paused: paused,
         file: current,

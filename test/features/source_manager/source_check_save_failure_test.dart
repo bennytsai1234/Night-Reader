@@ -13,10 +13,13 @@ import 'package:night_reader/features/source_manager/source_check_job.dart';
 import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/settle_io.dart';
+
 class _FailingDao extends BookSourceDao {
   _FailingDao(super.db);
   Set<String> failing = {};
   Set<String> unreadable = {};
+  Future<void> Function(String url)? onRead;
 
   @override
   Future<void> upsertAll(List<BookSource> sources) async {
@@ -27,7 +30,8 @@ class _FailingDao extends BookSourceDao {
   }
 
   @override
-  Future<BookSource?> getByUrl(String url) {
+  Future<BookSource?> getByUrl(String url) async {
+    await onRead?.call(url);
     if (unreadable.contains(url)) throw StateError('資料庫讀不到');
     return super.getByUrl(url);
   }
@@ -53,6 +57,9 @@ void main() {
   late _FailingDao dao;
   late CheckSourceService service;
   late List<String> checked;
+
+  /// 第一次校驗逾時、要再校驗一次的書源。
+  late Set<String> timeouts;
   Future<void> Function(String url)? onCheck;
   final urls = [for (var i = 0; i < 4; i++) 'https://s$i.example'];
 
@@ -70,6 +77,7 @@ void main() {
         BookSource(bookSourceUrl: url, bookSourceName: url),
     ]);
     checked = [];
+    timeouts = {};
     onCheck = null;
     service = CheckSourceService(
       sourceDao: dao,
@@ -78,13 +86,15 @@ void main() {
         await onCheck?.call(source.bookSourceUrl);
         return SourceCheckIsolateHandle(
           result: Future.value(
-            SourceCheckIsolateResult(
-              stage: 'done',
-              message: '校驗成功',
-              isHealthy: true,
-              updatedSourceJson: source.toJson(),
-              logs: const [],
-            ),
+            timeouts.remove(source.bookSourceUrl)
+                ? null
+                : SourceCheckIsolateResult(
+                    stage: 'done',
+                    message: '校驗成功',
+                    isHealthy: true,
+                    updatedSourceJson: source.toJson(),
+                    logs: const [],
+                  ),
           ),
           abort: () {},
         );
@@ -143,6 +153,168 @@ void main() {
       final saved = (await dao.getByUrl(url))!;
       expect(saved.groupTags, isEmpty);
       expect(saved.lastCheckTime, url == urls[1] ? 0 : greaterThan(0));
+    }
+  });
+
+  group('the database fails halfway:', () {
+    // 同時校驗八個：第九個以後的書源，讀的時候前面的已經有結果了。
+    final many = [for (var i = 0; i < 10; i++) 'https://m$i.example'];
+
+    setUp(
+      () => dao.upsertAll([
+        for (final url in many)
+          BookSource(bookSourceUrl: url, bookSourceName: url),
+      ]),
+    );
+
+    /// 校驗 [many]，存好的只有 [saved]、有結果卻沒存成功的是 [unsaved]：清單、
+    /// 摘要、報告、膠囊與存檔說的都一樣，按繼續只補沒做完的。
+    Future<void> expectTold(
+      SourceCheckJob job,
+      _MemoryFile file, {
+      Set<String> saved = const {},
+      required Set<String> unsaved,
+      required bool throws,
+      bool ended = false,
+    }) async {
+      if (throws) {
+        await expectLater(job.run(), throwsA(isA<StateError>()));
+      } else {
+        await job.run();
+      }
+      dao
+        ..failing = {}
+        ..unreadable = {}
+        ..onRead = null;
+      onCheck = null;
+
+      for (final url in many) {
+        final progress = service.progressOf(url);
+        expect(progress?.isFinal ?? false, saved.contains(url), reason: url);
+        final source = (await dao.getByUrl(url))!;
+        expect(source.lastCheckTime > 0, saved.contains(url), reason: url);
+        expect(source.groupTags, isEmpty);
+      }
+      final report = service.lastReport;
+      expect(report.unsaved, unsaved);
+      expect({for (final entry in report.entries) entry.sourceUrl}, saved);
+      final told = unsaved.isEmpty ? null : '${unsaved.length} 個沒存成功';
+      expect(
+        report.summary,
+        startsWith('${told ?? '已結束'}，校驗了 ${saved.length}/10 個'),
+      );
+      expect(service.statusMsg, report.summary);
+      expect(service.workPhase, isNull);
+      expect(service.finishedRunCount, 1, reason: '清單照它重讀');
+
+      expect(PausedSourceCheck.instance.isPaused, !ended);
+      expect(file.closed, ended);
+      if (ended) return;
+      for (final plan in [
+        PausedSourceCheck.instance.plan!,
+        SourceCheckPlan.decode(file.text!)!,
+      ]) {
+        expect(plan.unsaved, unsaved);
+        expect(plan.finished, saved);
+        expect(
+          sourceCheckPausedText(plan),
+          '${told ?? '已暫停'}，校驗了 ${saved.length}／10 個',
+        );
+      }
+
+      checked.clear();
+      final (kept, sameFile) = PausedSourceCheck.instance.take()!;
+      await SourceCheckJob.of(service, kept, file: sameFile).run();
+      expect(checked.toSet(), many.toSet().difference(saved));
+      expect(PausedSourceCheck.instance.isPaused, isFalse);
+      expect(service.lastReport.healthyCount, 10);
+      expect(service.lastReport.stopped, isFalse);
+    }
+
+    (SourceCheckJob, _MemoryFile) start() {
+      final file = _MemoryFile();
+      return (
+        SourceCheckJob.of(service, SourceCheckPlan(many), file: file),
+        file,
+      );
+    }
+
+    void failFrom(String url, {required bool read, required bool write}) {
+      onCheck = (checking) async {
+        if (checking != url) return;
+        if (read) dao.unreadable = many.toSet();
+        if (write) dao.failing = many.toSet();
+      };
+    }
+
+    test('neither reads nor writes', () async {
+      final (job, file) = start();
+      failFrom(many[0], read: true, write: true);
+      await expectTold(job, file, unsaved: many.take(8).toSet(), throws: true);
+    });
+
+    test('no reads, so the results cannot be stored either', () async {
+      final (job, file) = start();
+      failFrom(many[0], read: true, write: false);
+      await expectTold(job, file, unsaved: many.take(8).toSet(), throws: true);
+    });
+
+    test('one source cannot be read, the others are stored', () async {
+      final (job, file) = start();
+      dao.unreadable = {many[9]};
+      await expectTold(
+        job,
+        file,
+        saved: many.take(9).toSet(),
+        unsaved: {},
+        throws: true,
+      );
+    });
+
+    test('no writes', () async {
+      final (job, file) = start();
+      failFrom(many[0], read: false, write: true);
+      await expectTold(job, file, unsaved: many.toSet(), throws: false);
+    });
+
+    test('only once the timed out ones are checked again', () async {
+      final (job, file) = start();
+      timeouts = many.skip(6).toSet();
+      onCheck = (url) async {
+        // 第二次同時校驗兩個：再往後的讀不到。
+        if (url != many[6] || timeouts.contains(url)) return;
+        dao
+          ..unreadable = many.toSet()
+          ..failing = many.toSet();
+      };
+      await expectTold(
+        job,
+        file,
+        saved: many.take(6).toSet(),
+        unsaved: {many[6], many[7]},
+        throws: true,
+      );
+    });
+
+    for (final ended in [false, true]) {
+      test('right when ${ended ? 'end' : 'pause'} is pressed', () async {
+        final (job, file) = start();
+        dao.onRead = (url) async {
+          if (url != many[9] || dao.failing.isNotEmpty) return;
+          await waitUntil(() => service.currentCount == 9);
+          dao
+            ..unreadable = many.toSet()
+            ..failing = many.toSet();
+          ended ? job.endFromSystem() : job.pauseFromSystem();
+        };
+        await expectTold(
+          job,
+          file,
+          unsaved: many.take(9).toSet(),
+          throws: true,
+          ended: ended,
+        );
+      });
     }
   });
 

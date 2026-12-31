@@ -185,6 +185,7 @@ typedef SourceCheckRunner = Future<SourceCheckReport?> Function(
   required SourceCheckFinished onFinished,
   required Set<String> awaitingRecheck,
   required void Function(String sourceUrl) onAwaitingRecheck,
+  required void Function(Set<String> sourceUrls) onUnsaved,
 });
 
 /// 從書源管理按下去的校驗（「校驗所有書源」「校驗選中」）：離開夜讀也繼續，
@@ -228,6 +229,7 @@ class SourceCheckJob implements BackgroundJob {
                required onFinished,
                required awaitingRecheck,
                required onAwaitingRecheck,
+               required onUnsaved,
              }) => service.check(
                urls,
                doneBefore: doneBefore,
@@ -235,6 +237,7 @@ class SourceCheckJob implements BackgroundJob {
                onFinished: onFinished,
                awaitingRecheck: awaitingRecheck,
                onAwaitingRecheck: onAwaitingRecheck,
+               onUnsaved: onUnsaved,
              ),
          file: file,
        );
@@ -301,7 +304,7 @@ class SourceCheckJob implements BackgroundJob {
     _changes.addListener(update);
     _file.saveLater(plan.encode);
     try {
-      final report = await _check(
+      await _check(
         plan.remaining,
         doneBefore: plan.finished.length,
         earlier: [...plan.entries],
@@ -317,11 +320,11 @@ class SourceCheckJob implements BackgroundJob {
           plan.awaitingRecheck.add(url);
           if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
         },
+        onUnsaved: (urls) {
+          plan.unsaved.addAll(urls);
+          if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
+        },
       );
-      if (report != null && report.unsaved.isNotEmpty) {
-        plan.unsaved.addAll(report.unsaved);
-        if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
-      }
     } finally {
       _changes.removeListener(update);
       if (identical(current, this)) current = null;

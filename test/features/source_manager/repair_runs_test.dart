@@ -560,6 +560,7 @@ void main() {
               required onFinished,
               required awaitingRecheck,
               required onAwaitingRecheck,
+              required onUnsaved,
             }) async {
               doneBeforeSeen?.add(doneBefore);
               for (final (i, url) in urls.indexed) {
@@ -619,6 +620,7 @@ void main() {
           required onFinished,
           required awaitingRecheck,
           required onAwaitingRecheck,
+          required onUnsaved,
         }) async => null,
         file: _MemoryFile(),
         paused: PausedSourceCheck(file: _MemoryFile.new),
