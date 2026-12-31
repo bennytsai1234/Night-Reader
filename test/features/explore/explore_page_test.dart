@@ -2014,6 +2014,81 @@ void main() {
     });
   });
 
+  for (final width in [320.0, 390.0]) {
+    testWidgets('寬 $width：展開的分類每一列點得到的範圍都不搶隔壁列、也不蓋掉書源列', (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = Size(width, 844);
+      addTearDown(tester.view.reset);
+      final provider = ExploreProvider(
+        sourceDao: _FakeSourceDao([
+          BookSource(
+            bookSourceUrl: 'https://s.example',
+            bookSourceName: '書源甲',
+            exploreUrl: 'https://s.example/explore',
+          ),
+        ]),
+        kindsLoader: (_, {source}) async => [
+          for (var i = 0; i < 4; i++)
+            ExploreKind(title: '第$i個很長的分類排行榜', url: 'https://k$i.example'),
+        ],
+      );
+      addTearDown(provider.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: provider,
+          child: MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: const ExplorePage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('書源甲'));
+      await tester.pumpAndSettle();
+
+      final capsules = find.byType(GlassCapsule);
+      final rects = [
+        for (var i = 0; i < 4; i++) tester.getRect(capsules.at(i)),
+      ];
+      // 一列一顆。
+      for (var i = 1; i < 4; i++) {
+        expect(rects[i].top, greaterThan(rects[i - 1].bottom));
+      }
+      // 窄螢幕每一列都補到 44；寬的畫面列距不變，中間的列照舊 42。
+      final gap = rects[1].top - rects[0].bottom;
+      expect(gap, width < 360 ? 10 : 8);
+      for (final (i, rect) in rects.indexed) {
+        expect(rect.height, GlassCapsule.height, reason: '看得到的高度不動');
+        final far = reach(tester, rect, capsules.at(i), max: 12, step: 0.25);
+        final tall = far.top + rect.height + far.bottom;
+        expect(
+          tall,
+          closeTo(width < 360 || i == 3 ? 44 : 42, 0.5),
+          reason: '第 $i 列',
+        );
+        if (i > 0) {
+          final above = reach(
+            tester,
+            rects[i - 1],
+            capsules.at(i - 1),
+            max: 12,
+          );
+          expect(above.bottom + far.top, lessThanOrEqualTo(gap + 0.5));
+        }
+      }
+      // 書源列往下讓出 4，還有 44。
+      final row = tester.getRect(
+        find.ancestor(of: find.text('書源甲'), matching: find.byType(PressInk)),
+      );
+      final first = reach(tester, rects.first, capsules.first, max: 12);
+      expect(
+        row.height - (first.top - (rects.first.top - row.bottom)),
+        greaterThanOrEqualTo(43.5),
+      );
+    });
+  }
+
   testWidgets('category capsules stay 34 tall and reach 42, half the gap '
       'between two rows each', (tester) async {
     final kinds = [

@@ -214,7 +214,7 @@ void main() {
         _s('https://site.example#新'),
       ]);
 
-      expect(count, (imported: 1, merged: 1));
+      expect((count.imported, count.merged), (1, 1));
       expect(await getIt<BookSourceDao>().getAllPart(), hasLength(1));
       expect(sourceImportMessage(count), '已匯入 1 個書源，合併 1 個重複的');
     });

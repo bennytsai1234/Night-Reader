@@ -124,7 +124,7 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
               GroupedTextFieldRow(
                 label: '網址',
                 controller: _url,
-                hintText: 'https://dav.example.com/dav/',
+                hintText: 'https://主機/dav',
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.next,
               ),

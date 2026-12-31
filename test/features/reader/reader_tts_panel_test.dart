@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -222,6 +224,58 @@ void main() {
     await tester.tapAt(gray.centerRight + const Offset(6.9, 0));
     await tester.pump();
     expect(settings.highlightColor, ReaderHighlightColor.gray);
+  });
+
+  for (final scale in [1.0, 1.3, 1.6, 2.0]) {
+    testWidgets('320 寬、字級 $scale 的高亮色票每一格點得到的範圍都有 44 寬，不會點到隔壁', (tester) async {
+      final tts = _FakeTts(ReaderTtsPhase.idle);
+      addTearDown(tts.dispose);
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpPanel(tester, tts);
+      await tester.ensureVisible(find.bySemanticsLabel('灰'));
+      await tester.pump();
+
+      for (final option in ReaderHighlightColor.values) {
+        final cell = tester.getRect(find.bySemanticsLabel(option.label));
+        final half = math.max(cell.width, 43.5) / 2 - 0.1;
+        for (final dx in [-half, half]) {
+          // 先換成別的顏色，點到隔壁或沒點到都看得出來。
+          settings.setHighlightColor(
+            option == ReaderHighlightColor.gray
+                ? ReaderHighlightColor.theme
+                : ReaderHighlightColor.gray,
+          );
+          await tester.pump();
+          await tester.tapAt(cell.center + Offset(dx, 0));
+          await tester.pump();
+          expect(
+            settings.highlightColor,
+            option,
+            reason: '${option.label} $dx',
+          );
+        }
+      }
+    });
+  }
+
+  testWidgets('放得下時「跟隨主題」照舊一行', (tester) async {
+    final tts = _FakeTts(ReaderTtsPhase.idle);
+    addTearDown(tts.dispose);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    Future<double> pumpAt(double width) async {
+      tester.view.physicalSize = Size(width, 844);
+      await pumpPanel(tester, tts);
+      return tester.getSize(find.bySemanticsLabel('跟隨主題')).height;
+    }
+
+    final one = await pumpAt(390);
+    expect(await pumpAt(360), one);
+    expect(await pumpAt(320), greaterThan(one));
   });
 
   testWidgets('每張卡的內容左右和卡片內距切齊，定時卡上下留白一樣', (tester) async {

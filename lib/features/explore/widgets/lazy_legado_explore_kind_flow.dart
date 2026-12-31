@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, SliverMultiBoxAdaptorParentData;
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 
@@ -13,6 +14,7 @@ import 'legado_explore_kind_flow.dart';
 
 typedef _KindLayoutSignature = ({
   double width,
+  double rowGap,
   TextScaler textScaler,
   TextStyle inheritedStyle,
   Locale? locale,
@@ -100,6 +102,14 @@ class LazyLegadoExploreKindFlow extends StatefulWidget {
   final ValueChanged<ExploreKind> onOpen;
   final ValueChanged<ExploreKind> onError;
 
+  /// 每一列往上多接的點擊範圍；第一列的這一截在整區外面，由放它的地方用
+  /// [HitSlop] 接，最後一列往下的是 [bottomSlop]。
+  static const double topSlop = 4;
+
+  /// 最後一列往下多接的點擊範圍，連同 [topSlop] 補到 44。
+  static const double bottomSlop =
+      AppGlass.buttonSize - GlassCapsule.height - topSlop;
+
   @override
   State<LazyLegadoExploreKindFlow> createState() =>
       _LazyLegadoExploreKindFlowState();
@@ -123,7 +133,13 @@ class _KindMeasure {
 
 class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   static const double _horizontalSpacing = 8;
-  static const double _verticalSpacing = 8;
+
+  /// 列與列之間。膠囊 34 高，隔 10 每一列才各有 44 的點擊範圍；螢幕夠寬時
+  /// 分類排得開，照原本的 8（中間的列 42）。
+  static double _rowGapOf(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < _narrowScreen ? 10 : 8;
+  static const double _narrowScreen = 360;
+
   static const double _geometryCacheExtent = GlassCapsule.height * 3;
   static const double _widgetCacheExtent = GlassCapsule.height;
   static const int _maximumRowsPerFrame = 2;
@@ -226,9 +242,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
 
         final beforeHeight =
             _heightThrough(_windowStart) +
-            (_windowStart == 0 || _windowStart == _rows.length
-                ? 0
-                : _verticalSpacing);
+            (_windowStart == 0 || _windowStart == _rows.length ? 0 : _rowGap);
         final afterHeight = math
             .max(0, extentHeight - _heightThrough(_windowEnd))
             .toDouble();
@@ -245,8 +259,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
             rowIndex < _windowEnd;
             rowIndex++
           ) ...[
-            if (rowIndex > _windowStart)
-              const SizedBox(height: _verticalSpacing),
+            if (rowIndex > _windowStart) SizedBox(height: _rowGap),
             _rowWidget(context, rowIndex, shortHanRise),
           ],
           if (afterHeight > 0) SizedBox(height: afterHeight),
@@ -268,8 +281,11 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     );
   }
 
+  double get _rowGap => _signature!.rowGap;
+
   _KindLayoutSignature _layoutSignature(BuildContext context, double width) => (
     width: width,
+    rowGap: _rowGapOf(context),
     textScaler: MediaQuery.textScalerOf(context),
     inheritedStyle: DefaultTextStyle.of(context).style,
     locale: Localizations.maybeLocaleOf(context),
@@ -284,10 +300,13 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     return _rowWidgets.putIfAbsent(rowIndex, () {
       final row = _rows[rowIndex];
       final rowKinds = widget.kinds.sublist(row.start, row.end);
-      // 膠囊 34 高、列與列隔 8：每一列上下各補隔開距離的一半，兩列各管各的
-      // （共 42）。
+      // 列與列之間靠下的 [topSlop] 歸下面那一列，其餘歸上面那一列，兩列各管
+      // 各的。最上、最下一列超出整區的那一截由外面接。
       return HitSlop(
-        inflate: const EdgeInsets.symmetric(vertical: _verticalSpacing / 2),
+        inflate: EdgeInsets.only(
+          top: LazyLegadoExploreKindFlow.topSlop,
+          bottom: _rowGap - LazyLegadoExploreKindFlow.topSlop,
+        ),
         child: Semantics(
           key: _rowKeys.putIfAbsent(rowIndex, GlobalKey.new),
           container: true,
@@ -296,7 +315,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
             styles: rowKinds.map((kind) => kind.effectiveStyle).toList(),
             minimumWidths: row.minimumWidths,
             horizontalSpacing: _horizontalSpacing,
-            verticalSpacing: _verticalSpacing,
+            verticalSpacing: _rowGap,
             children: [
               for (final kind in rowKinds)
                 _buildKind(context, kind, shortHanRise),
@@ -587,7 +606,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     var nextTop = 0.0;
     for (final row in _rows) {
       tops.add(nextTop);
-      nextTop += row.height + _verticalSpacing;
+      nextTop += row.height + _rowGap;
     }
 
     var start = 0;
@@ -631,12 +650,12 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
             .fold<double>(0, (height, row) => height + row.height) /
         sampledRows;
     final remainingRows = math.max(0, _estimatedRowCount - _rows.length);
-    return _knownHeight + remainingRows * (averageRowHeight + _verticalSpacing);
+    return _knownHeight + remainingRows * (averageRowHeight + _rowGap);
   }
 
   double _heightThrough(int rowCount) {
     if (rowCount <= 0) return 0;
-    var height = _verticalSpacing * (rowCount - 1);
+    var height = _rowGap * (rowCount - 1);
     for (var index = 0; index < rowCount; index++) {
       height += _rows[index].height;
     }

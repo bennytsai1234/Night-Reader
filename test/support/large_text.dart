@@ -81,8 +81,10 @@ final _usualLooks = [
   if (_shotsPath != null) _Look('窄手機一般字級', Size(360, 640), 1),
 ];
 
-/// 給人看的對照圖：一般手機，最大字級照真機的換算。
+/// 只在點名時看：給人看的對照圖（一般手機，最大字級照真機的換算），與最窄的
+/// 手機。
 const _comparisonLooks = [
+  _Look('寬320一般字級整頁', Size(320, 4000), 1),
   _Look('一般', Size(412, 915), 1, ratio: 2),
   _Look('最大', Size(412, 915), 2, ratio: 2, scaler: AndroidLargestTextScaler()),
 ];
