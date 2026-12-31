@@ -50,6 +50,7 @@ class GroupedListView extends StatelessWidget {
     this.ready = true,
     this.loadingLabel,
     this.empty,
+    this.paintsRowsAhead = false,
   });
 
   final List<Widget> children;
@@ -64,6 +65,9 @@ class GroupedListView extends StatelessWidget {
   /// 還沒 [ready] 時螢幕閱讀器讀的話（例如「正在載入更新紀錄」）。給了的話
   /// 這段期間 [children] 不讀出來。
   final String? loadingLabel;
+
+  /// 進場時每一列建好就在骨架底下先畫（[SkeletonSwitcher.paintsUnderSkeleton]）。
+  final bool paintsRowsAhead;
 
   /// 讀完沒有項目時，沿用清單的進場換場。
   final Widget? empty;
@@ -109,6 +113,7 @@ class GroupedListView extends StatelessWidget {
           child: _GroupedEntrance(
             items: items,
             ready: ready,
+            paintsAhead: paintsRowsAhead,
             padding: padding,
             background: AppChrome.of(context).groupedBackground,
             // 包一層重畫邊界：畫面外的列建好時清單重新排版，畫面上的圖層照舊
@@ -162,12 +167,16 @@ class _GroupedEntrance extends StatefulWidget {
     required this.background,
     required this.builder,
     this.ready = true,
+    this.paintsAhead = false,
     this.entrance = false,
     this.fit = StackFit.expand,
   });
 
   final List<Widget> items;
   final bool ready;
+
+  /// 見 [GroupedListView.paintsRowsAhead]。
+  final bool paintsAhead;
 
   /// 見 [GroupedSheetContent.entrance]。
   final bool entrance;
@@ -245,7 +254,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
   _EntranceStage? _stage;
 
   /// 整組在畫面外的列，換場播完才建。
-  final _Prebuild _prebuild = _Prebuild();
+  late final _Prebuild _prebuild = _Prebuild(paintsAhead: widget.paintsAhead);
 
   /// 掛上時就準備好了：骨架照當時的項目畫；沒準備好的骨架留白，載入中不
   /// 因為資料到了才長出骨架（[GroupedListView.ready]）。
@@ -472,6 +481,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
                 loading: loading,
                 waitForCovers: CoverWait.brief,
                 backdrop: background,
+                paintsUnderSkeleton: widget.paintsAhead,
                 // 不重建：換成內容的這一格已經畫好，骨架的樣子下次才用得到。
                 // 畫面外的列等換場收掉骨架的那一格畫完、畫面靜止了才建：
                 // 和收掉骨架擠在同一格，那一格畫面在變。
@@ -740,6 +750,10 @@ class _EntranceSlotState extends State<_EntranceSlot> {
 
   _Prebuild? _waitingOn;
 
+  /// 在骨架底下先畫的列各自一層：下一列建好時，畫過的不重畫。
+  late final bool _ownPaint =
+      _PrebuildScope.maybeOf(context)?.paintsAhead ?? false;
+
   _RenderHeldRow get _box => context.findRenderObject()! as _RenderHeldRow;
 
   @override
@@ -787,7 +801,7 @@ class _EntranceSlotState extends State<_EntranceSlot> {
   Widget build(BuildContext context) => switch (_kind) {
     _EntranceKind.queued => CoverRevealSlot(
       placeholder: SizedBox(height: widget.height),
-      child: widget.child,
+      child: _ownPaint ? RepaintBoundary(child: widget.child) : widget.child,
     ),
     _EntranceKind.deferred => _HeldRow(
       height: _stage == _DeferredStage.shown ? null : widget.height,
@@ -895,6 +909,11 @@ class _RenderHeldRow extends RenderProxyBox {
 /// 建。換場後才出現的列（打開開關多出來的、捲到三個畫面外才建的）直接建，和
 /// 以前一樣。
 class _Prebuild {
+  _Prebuild({required this.paintsAhead});
+
+  /// 見 [GroupedListView.paintsRowsAhead]。
+  final bool paintsAhead;
+
   /// 清單在畫面上下各留幾個畫面的列。
   static const double sectionScreens = 3;
 

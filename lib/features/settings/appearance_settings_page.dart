@@ -46,6 +46,7 @@ class AppearanceSettingsPage extends StatelessWidget {
       extendBodyBehindAppBar: true,
       appBar: const GlassNavHeader(title: '外觀與主題'),
       body: GroupedListView(
+        paintsRowsAhead: true,
         children: [
           GroupedSection(
             children: [_styleGrid(context, themeSettings, Brightness.light)],
