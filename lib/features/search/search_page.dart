@@ -1063,11 +1063,10 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
             ? notification.overscroll > 0
             : notification is ScrollUpdateNotification &&
                   (notification.scrollDelta ?? 0) > 0;
+        // 已經停在底部時再往上拖，清單不會動，只收得到 Overscroll。
         if (_loadMoreArmed &&
-            (shortList
-                ? draggedUp
-                : notification is ScrollUpdateNotification &&
-                      metrics.maxScrollExtent > 0) &&
+            draggedUp &&
+            (shortList || metrics.maxScrollExtent > 0) &&
             metrics.extentAfter <= 0 &&
             p.hasMorePages &&
             !p.isSearching) {

@@ -1369,7 +1369,7 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(pages, [2, 3]);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  });
 
   /// 用真的搜尋搜 [sources]（網址到 loader 的對照：回書單或丟錯），畫出
   /// 搜尋頁並等結果出來。
