@@ -107,6 +107,8 @@ void main() {
     );
 
     expect(failure, isNull);
+    // 預覽還在滑下去時，它和底下那一頁各畫一份同一則提示。
+    await tester.pump(const Duration(milliseconds: 500));
     expect(notice, findsOneWidget);
     expect(await tester.runAsync(dao.getAll), hasLength(2));
     expect(SourceSync.applied.value, notified + 1);
