@@ -2,7 +2,14 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:drift/drift.dart'
+    show
+        ApplyInterceptorConnection,
+        QueryExecutor,
+        QueryExecutorUser,
+        QueryInterceptor,
+        TableUpdateQuery,
+        TransactionExecutor;
 import 'package:drift/isolate.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -45,6 +52,35 @@ class _Dies extends BookSource {
   }
 }
 
+/// 組到這一個時說一聲：背景 isolate 已經在組了。
+class _Reports extends BookSource {
+  _Reports(int i, this._reached)
+    : super(bookSourceUrl: 'https://s$i.example', bookSourceName: '新$i');
+
+  final SendPort _reached;
+
+  @override
+  ReviewRule? get ruleReview {
+    _reached.send(null);
+    return super.ruleReview;
+  }
+}
+
+/// 說得出下一筆交易送出去排隊了沒有。
+class _Queue extends QueryInterceptor {
+  Completer<void>? queued;
+
+  @override
+  Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) {
+    final opening = super.ensureOpen(executor, user);
+    if (executor is TransactionExecutor) {
+      queued?.complete();
+      queued = null;
+    }
+    return opening;
+  }
+}
+
 /// 匯入很多書源時內容在背景 isolate 組，先後、結果與錯誤都和直接寫一樣。
 /// 資料庫和 App 一樣開在自己的 isolate，用真的檔案。
 void main() {
@@ -53,6 +89,7 @@ void main() {
   late DriftIsolate isolate;
   late AppDatabase db;
   late BookSourceDao dao;
+  late _Queue queue;
   const many = BookSourceDao.composeInBackgroundFrom + 200;
   const few = BookSourceDao.composeInBackgroundFrom - 1;
 
@@ -82,7 +119,8 @@ void main() {
     await GetIt.instance.reset();
     folder = Directory.systemTemp.createTempSync('nr_import');
     isolate = await spawnDatabaseIsolate('${folder.path}/a.db');
-    db = AppDatabase.connected(await isolate.connect());
+    queue = _Queue();
+    db = AppDatabase.connected((await isolate.connect()).interceptWith(queue));
     registerDatabase(db);
     getIt.registerSingleton(await SharedPreferences.getInstance());
     dao = getIt<BookSourceDao>();
@@ -113,7 +151,8 @@ void main() {
     ];
 
     await before();
-    expect(await import(sources(many)), (imported: many, merged: 0));
+    final count = await import(sources(many));
+    expect((count.imported, count.merged), (many, 0));
     final inBackground = await stored();
 
     await before();
@@ -125,7 +164,7 @@ void main() {
   });
 
   test('沒有書源、同一批重複的、五千個都匯得進去', () async {
-    expect(await import([]), (imported: 0, merged: 0));
+    expect((await import([])).imported, 0);
     await import([...sources(many, name: '前'), ...sources(many, name: '後')]);
     expect(await names(), [for (var i = 0; i < many; i++) '後$i']);
     await import(sources(5000));
@@ -170,12 +209,14 @@ void main() {
 
   test('組內容的途中才停用、刪除的，也排在匯入後面', () async {
     await dao.upsertAll(sources(many, name: '舊'));
+    final composing = ReceivePort();
     var writing = true;
-    final importing = import(sources(5000)).whenComplete(() => writing = false);
-    // 等到匯入已經在交易裡，畫面照樣一輪一輪在跑。
-    for (var i = 0; i < 5; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 2));
-    }
+    final importing = import([
+      _Reports(0, composing.sendPort),
+      ...sources(many).skip(1),
+    ]).whenComplete(() => writing = false);
+    // 收到時匯入已經在交易裡、正在背景組：組好的內容比這個通知晚到。
+    await composing.first.timeout(const Duration(seconds: 20));
     expect(writing, isTrue);
     await Future.wait([
       dao.updateEnabledByUrl(url(0), false),
@@ -204,8 +245,9 @@ void main() {
       ]);
     });
     await held.future;
+    final queued = queue.queued = Completer<void>();
     final importing = import(sources(many));
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await queued.future.timeout(const Duration(seconds: 20));
     release.complete();
     await Future.wait([holding, importing])
         .timeout(const Duration(seconds: 20));
@@ -293,7 +335,7 @@ void main() {
       Book(bookUrl: 'b1', name: '書', author: '人', origin: url(1)),
     );
     var sourcesChanged = 0;
-    final kinds = <int>[];
+    var shelf = <String, int>{};
     final listening = [
       db
           .tableUpdates(TableUpdateQuery.onTable(db.bookSources))
@@ -301,14 +343,20 @@ void main() {
       db
           .select(db.books)
           .watch()
-          .listen((books) => kinds.add(books.single.type)),
+          .listen(
+            (books) => shelf = {for (final b in books) b.bookUrl: b.type},
+          ),
     ];
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    final before = kinds.last;
+    await waitUntil(() => shelf.isNotEmpty, '書架第一次讀好');
+    final before = shelf['b1'];
     await import(sources(many)..[1].bookSourceType = 2);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await waitUntil(() => shelf['b1'] != before, '書換類別');
+    // 更新照寫入的先後通知：後面這本到了，匯入的通知就都到了。
+    await getIt<BookDao>().upsert(
+      Book(bookUrl: 'b2', name: '後加的', author: '人', origin: 'local'),
+    );
+    await waitUntil(() => shelf.containsKey('b2'), '後加的書');
     expect(sourcesChanged, 1);
-    expect(kinds.last, isNot(before));
     for (final one in listening) {
       await one.cancel();
     }
