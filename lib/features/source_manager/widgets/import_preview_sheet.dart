@@ -17,11 +17,15 @@ class ImportPreviewResult {
   final List<BookSource> olderSources;
   final List<BookSource> unchangedSources;
 
+  /// 分類那時這台的書源（不含規則），鍵是網址：確認匯入時拿來比出之後才改的。
+  final Map<String, BookSource> existing;
+
   ImportPreviewResult({
     required this.newSources,
     required this.updatedSources,
     this.olderSources = const <BookSource>[],
     required this.unchangedSources,
+    this.existing = const <String, BookSource>{},
   });
 
   int get total =>
@@ -34,13 +38,18 @@ class ImportPreviewResult {
 /// 匯入書源都走這一段：解析 [json]、開匯入預覽、匯入選的、從底部提示結果。
 /// 書源管理的網址、本地檔、剪貼簿，與從外部打開的檔案、連結共用（同 Legado
 /// 都開 ImportBookSourceDialog）。[importer] 給了就用它寫入（書源管理寫完要
-/// 重讀清單）；沒給是從外面匯入，寫完通知開著的書源管理重讀。解析或寫入出錯
-/// 照樣丟出，由呼叫的地方提示。
+/// 重讀清單），`seen` 是預覽時看到的，照樣交給
+/// [SourceImportService.importSources]；沒給是從外面匯入，寫完通知開著的書源
+/// 管理重讀。解析或寫入出錯照樣丟出，由呼叫的地方提示。
 Future<void> importSourcesWithPreview(
   BuildContext context,
   String json, {
   SourceImportService? service,
-  Future<SourceImportCount> Function(List<BookSource> sources)? importer,
+  Future<SourceImportCount> Function(
+    List<BookSource> sources, {
+    ImportPreviewResult? seen,
+  })?
+  importer,
 }) async {
   final importService = service ?? SourceImportService();
   final notices = AppNotice.of(context);
@@ -54,50 +63,16 @@ Future<void> importSourcesWithPreview(
   if (!context.mounted) return;
   final chosen = await showImportPreviewSheet(context, preview);
   if (chosen == null || chosen.isEmpty) return;
-  final sources = await _withoutOutdated(importService, chosen, preview);
   final SourceImportCount count;
-  if (sources.isEmpty) {
-    count = (imported: 0, merged: 0);
-  } else if (importer != null) {
-    count = await importer(sources);
+  if (importer != null) {
+    count = await importer(chosen, seen: preview);
   } else {
-    try {
-      count = await importService.importSources(sources);
-    } finally {
-      // 書源寫進去之後才併重複的：那一步出錯也已經有新書源。
-      SourceSync.applied.value++;
-    }
+    count = await importService.importSources(chosen, seen: preview);
+    if (count.imported > 0) SourceSync.applied.value++;
   }
   // 清單換新的那一幀先畫完再提示，兩件事不擠在同一幀（ADR 0037 策略一）。
-  if (sources.isNotEmpty) await WidgetsBinding.instance.endOfFrame;
-  final unsupported = sources
-      .where((source) => source.sourceKind == BookSourceKind.unsupported)
-      .length;
-  notices.show(
-    sourceImportMessage(
-      count,
-      unsupported: unsupported,
-      outdated: chosen.length - sources.length,
-    ),
-  );
-}
-
-/// 預覽開著時這台的同一書源可能已經更新（同步、校驗）：照這台現在的再比
-/// 一次，拿掉不再比這台新的。預覽時就列為較舊、讀者自己勾的照樣匯入。
-Future<List<BookSource>> _withoutOutdated(
-  SourceImportService service,
-  List<BookSource> chosen,
-  ImportPreviewResult preview,
-) async {
-  final now = await service.previewImport(chosen);
-  final outdated = {
-    for (final source in [...now.olderSources, ...now.unchangedSources])
-      source.bookSourceUrl,
-  }..removeAll(preview.olderSources.map((source) => source.bookSourceUrl));
-  return [
-    for (final source in chosen)
-      if (!outdated.contains(source.bookSourceUrl)) source,
-  ];
+  if (count.imported > 0) await WidgetsBinding.instance.endOfFrame;
+  notices.show(sourceImportMessage(count));
 }
 
 /// 匯入前的底部面板：新增、覆蓋已有的各一個開關，漫畫源、有聲源各一個，

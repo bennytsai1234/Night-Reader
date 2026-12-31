@@ -191,14 +191,16 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
     ).padded(_HighlightPreview.padding);
     // 色票一格是色點與名稱疊起來、取較寬的那個，幾格頭尾對齊、平均分開。
     const swatch = _HighlightColorRow._swatchSize;
-    final labelWidth = _HighlightColorRow.labelWidthOf(context, width);
+    final name = _HighlightColorRow.labelOf(context, width);
     final labels = [
       for (final option in ReaderHighlightColor.values)
         GroupedItemShape.text(
           context,
           option.label,
-          style: _HighlightColorRow.labelStyle,
-          width: labelWidth,
+          style: name.style,
+          width: name.width,
+          // 換成兩行時和內容一樣，兩行在格子裡置中。
+          textAlign: TextAlign.center,
         ),
     ];
     final cellWidths = [
@@ -288,10 +290,11 @@ class _HighlightSectionState extends State<_HighlightSection> {
         const SizedBox(height: _HighlightSection._previewGap),
         Padding(
           padding: _HighlightSection._inset,
-          // 最右一格延伸進卡片內距的部分交給整排接。
+          // 頭尾兩格延伸進卡片內距的部分交給整排接。
           child: HitSlop(
-            inflate: const EdgeInsets.only(
-              right: (AppGlass.buttonSize - _HighlightColorRow._swatchSize) / 2,
+            inflate: const EdgeInsets.symmetric(
+              horizontal:
+                  (AppGlass.buttonSize - _HighlightColorRow._swatchSize) / 2,
             ),
             child: _HighlightColorRow(settings: settings),
           ),
@@ -547,36 +550,62 @@ class _HighlightColorRow extends StatelessWidget {
     _ => Alignment.center,
   };
 
-  /// 名稱最多多寬：字放大到格子之間留不出補到 44 的空白時，四個字的名稱排成
-  /// 兩行。[width] 是整排的寬度。
-  static double labelWidthOf(BuildContext context, double width) {
-    final scaler = MediaQuery.textScalerOf(context);
-    if (scaler.scale(1) <= 1) return double.infinity;
+  /// 名稱的字樣與最多多寬，讓相鄰兩格都補得到 44 又不重疊。[width] 是整排的
+  /// 寬度。
+  ///
+  /// 字放大或螢幕窄、格子之間的空白不夠時，四個字的名稱排成兩行；兩行還不夠
+  /// （窄螢幕又把字放到最大）才把字縮到放得下。
+  static ({TextStyle style, double width}) labelOf(
+    BuildContext context,
+    double width,
+  ) {
     const options = ReaderHighlightColor.values;
-    var gaps = width;
-    for (final option in options) {
-      gaps -= math.max(
-        _swatchSize,
+    final widths = [
+      for (final option in options)
         GroupedItemShape.textSize(
           context,
           option.label,
           style: labelStyle,
           maxWidth: double.infinity,
         ).width,
-      );
+    ];
+    final room =
+        width - (AppGlass.buttonSize - _swatchSize) * (options.length - 1);
+    double total(double limit) => widths.fold(
+      0,
+      (sum, text) => sum + math.max(_swatchSize, math.min(text, limit)),
+    );
+    if (total(double.infinity) <= room) {
+      return (style: labelStyle, width: double.infinity);
     }
-    return gaps / (options.length - 1) >= AppGlass.buttonSize - _swatchSize
-        ? double.infinity
-        : scaler.scale(labelStyle.fontSize!) * 2 + 1;
+    final fontSize = MediaQuery.textScalerOf(context)
+        .scale(labelStyle.fontSize!);
+    // 格子至少和色點一樣寬，比色點窄的名稱才對著色點置中。
+    final twoCharacters = math.max(_swatchSize, fontSize * 2 + 1);
+    if (total(twoCharacters) <= room) {
+      return (style: labelStyle, width: twoCharacters);
+    }
+    // 只有色點寬的格子縮了也省不到，由名稱比較寬的那幾格分。
+    final wide = widths.where((text) => text > _swatchSize).length;
+    final fitted = math.max(
+      _swatchSize,
+      (room - _swatchSize * (options.length - wide)) / wide,
+    );
+    return (
+      style: labelStyle.copyWith(
+        fontSize: labelStyle.fontSize! * (fitted - 1) / 2 / fontSize,
+      ),
+      width: fitted,
+    );
   }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) =>
-        _row(context, labelWidthOf(context, box.maxWidth)),
+    builder: (context, box) => _row(context, labelOf(context, box.maxWidth)),
   );
 
-  Widget _row(BuildContext context, double labelWidth) {
+  Widget _row(BuildContext context, ({TextStyle style, double width}) labels) {
+    final labelWidth = labels.width;
     final palette = StylePalette.of(context);
     // 只有色票寬（30）的格子左右各補到 44；格子已經比 44 高，上下不用補。
     return Row(
@@ -618,13 +647,13 @@ class _HighlightColorRow extends StatelessWidget {
                     ConstrainedBox(
                       // 比色點窄的名稱對著色點置中。
                       constraints: BoxConstraints(
-                        minWidth: math.min(_swatchSize, labelWidth),
+                        minWidth: _swatchSize,
                         maxWidth: labelWidth,
                       ),
                       child: UiText(
                         option.label,
                         textAlign: TextAlign.center,
-                        style: labelStyle,
+                        style: labels.style,
                       ),
                     ),
                   ],
