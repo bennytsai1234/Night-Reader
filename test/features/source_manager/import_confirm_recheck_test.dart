@@ -87,14 +87,19 @@ void main() {
     lastUpdateTime: time,
   );
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-    }
-  }
+  /// 等 [label] 那顆真的點得到：預覽要先比對這台的書源、再滑上來。
+  Future<void> untilTappable(WidgetTester tester, String label) => pumpUntil(
+    tester,
+    () => find.text(label).hitTestable().evaluate().isNotEmpty,
+    what: '「$label」可以點',
+    frame: const Duration(milliseconds: 50),
+  );
+
+  Future<void> untilNotice(WidgetTester tester, String text) => pumpUntil(
+    tester,
+    () => find.text(text).evaluate().isNotEmpty,
+    what: '提示「$text」',
+  );
 
   Future<void> store(WidgetTester tester, BookSource value) =>
       tester.runAsync(() => dao.upsert(value));
@@ -102,7 +107,11 @@ void main() {
   Future<String> nameOf(WidgetTester tester, String url) async =>
       (await tester.runAsync(() => dao.getByUrl(url)))!.bookSourceName;
 
-  Future<void> openPreview(WidgetTester tester, List<BookSource> file) async {
+  Future<void> openPreview(
+    WidgetTester tester,
+    List<BookSource> file, {
+    required String until,
+  }) async {
     final json = jsonEncode([for (final s in file) s.toJson()]);
     await pumpOpener(
       tester,
@@ -121,7 +130,7 @@ void main() {
       theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
-    await settle(tester);
+    await untilTappable(tester, until);
   }
 
   const a = 'https://a.example';
@@ -129,57 +138,60 @@ void main() {
 
   testWidgets('預覽開著時這台變得更新的不蓋掉，其他照匯入，並說明有幾個', (tester) async {
     await store(tester, source(a, 1000, '這台舊的'));
-    await openPreview(tester, [source(a, 2000, '檔案'), source(b, 2000, '新增')]);
+    await openPreview(tester, [
+      source(a, 2000, '檔案'),
+      source(b, 2000, '新增'),
+    ], until: '匯入 2 個');
     await store(tester, source(a, 3000, '這台剛改過'));
     final notified = SourceSync.applied.value;
 
     await tester.tap(find.text('匯入 2 個'));
-    await settle(tester);
+    await untilNotice(tester, '已匯入 1 個書源，保留這台更新過的 1 個');
 
     expect(await nameOf(tester, a), '這台剛改過');
     expect(await nameOf(tester, b), '新增');
-    expect(find.text('已匯入 1 個書源，保留這台更新過的 1 個'), findsOneWidget);
     // 書源管理自己的匯入（給了 importer）寫完會重讀，不再通知一次。
     expect(SourceSync.applied.value, notified);
   });
 
   testWidgets('預覽時還沒有、確認前這台已有較新的，也不蓋掉', (tester) async {
-    await openPreview(tester, [source(b, 2000, '檔案')]);
+    await openPreview(tester, [source(b, 2000, '檔案')], until: '匯入 1 個');
     await store(tester, source(b, 3000, '這台剛加的'));
 
     await tester.tap(find.text('匯入 1 個'));
-    await settle(tester);
+    await untilNotice(tester, '保留這台更新過的 1 個');
 
     expect(await nameOf(tester, b), '這台剛加的');
     expect(imports, [0]);
-    expect(find.text('保留這台更新過的 1 個'), findsOneWidget);
   });
 
   testWidgets('明確勾了換成較舊的，照樣匯入', (tester) async {
     await store(tester, source(a, 3000, '這台'));
-    await openPreview(tester, [source(a, 2000, '檔案較舊')]);
-    await tester.tap(find.text('換成檔案裡較舊的 1 個'));
-    await settle(tester);
+    const older = '換成檔案裡較舊的 1 個';
+    await openPreview(tester, [source(a, 2000, '檔案較舊')], until: older);
+    await tester.tap(find.text(older));
+    await untilTappable(tester, '匯入 1 個');
     await store(tester, source(a, 4000, '這台又改過'));
 
     await tester.tap(find.text('匯入 1 個'));
-    await settle(tester);
+    await untilNotice(tester, '已匯入 1 個書源');
 
     expect(await nameOf(tester, a), '檔案較舊');
-    expect(find.text('已匯入 1 個書源'), findsOneWidget);
   });
 
   testWidgets('這台沒有變化時，匯入的與提示都和原本一樣', (tester) async {
     await store(tester, source(a, 1000, '這台'));
-    await openPreview(tester, [source(a, 2000, '檔案'), source(b, 2000, '新增')]);
+    await openPreview(tester, [
+      source(a, 2000, '檔案'),
+      source(b, 2000, '新增'),
+    ], until: '匯入 2 個');
 
     await tester.tap(find.text('匯入 2 個'));
-    await settle(tester);
+    await untilNotice(tester, '已匯入 2 個書源');
 
     expect(imports, [2]);
     expect(await nameOf(tester, a), '檔案');
     expect(await nameOf(tester, b), '新增');
-    expect(find.text('已匯入 2 個書源'), findsOneWidget);
   });
 
   testWidgets('匯入完先畫換上的清單，下一格才跳出提示', (tester) async {
@@ -203,7 +215,7 @@ void main() {
       theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
-    await settle(tester);
+    await untilTappable(tester, '匯入 1 個');
     await tester.tap(find.text('匯入 1 個'));
 
     final notice = find.text('已匯入 1 個書源');
@@ -251,20 +263,8 @@ void main() {
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.tap(find.text('開'));
-      final confirm = find.text('匯入 $count 個');
-      await pumpUntil(
-        tester,
-        () => confirm.hitTestable().evaluate().isNotEmpty,
-        what: '匯入預覽',
-        frame: const Duration(milliseconds: 50),
-      );
+      await untilTappable(tester, '匯入 $count 個');
     }
-
-    Future<void> untilNotice(WidgetTester tester, String text) => pumpUntil(
-      tester,
-      () => find.text(text).evaluate().isNotEmpty,
-      what: '提示「$text」',
-    );
 
     testWidgets('資料庫忙著時按下匯入，排在後面的停用與刪除不會被蓋回去', (tester) async {
       await openMany(tester);
@@ -358,7 +358,7 @@ void main() {
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.tap(find.text('開'));
-      await settle(tester);
+      await untilTappable(tester, '匯入 1 個');
       await tester.tap(find.text('匯入 1 個'));
       await untilNotice(tester, '已匯入 1 個書源');
       expect(await stored(tester), {url(0): true});

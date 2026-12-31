@@ -1,4 +1,7 @@
+import 'dart:isolate';
+
 import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 
 import '../../utils/app_event_bus.dart';
@@ -123,15 +126,60 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await _followKinds([source]);
   });
 
+  /// 這麼多個起，寫入的內容在背景 isolate 組（[upsertAll]）；更少的自己組不到
+  /// 一格，開 isolate 反而讓別人多等。
+  @visibleForTesting
+  static const int composeInBackgroundFrom = 100;
+
+  /// 幾百個書源的規則轉成文字、組成寫入指令要好幾十毫秒，在畫面的執行緒上做
+  /// 畫面會停住，所以在背景 isolate 組。交易照舊一開始就開、組好才放：等的
+  /// 時候別處改的、刪的書源一樣排在這次寫入後面，不會被蓋回去。
   Future<void> upsertAll(List<BookSource> sources) => transaction(() async {
-    await batch(
-      (b) => b.insertAllOnConflictUpdate(
-        bookSources,
-        sources.map((e) => BookSourceToInsertable(e).toInsertable()).toList(),
-      ),
-    );
+    if (sources.length < composeInBackgroundFrom) {
+      await batch(
+        (b) => b.insertAllOnConflictUpdate(
+          bookSources,
+          sources.map((e) => BookSourceToInsertable(e).toInsertable()),
+        ),
+      );
+    } else {
+      final rows = await _composeUpserts(sources);
+      await batch((b) {
+        for (final (i, (sql, values)) in rows.indexed) {
+          b.customStatement(sql, values, [
+            if (i == 0)
+              TableUpdate.onTable(bookSources, kind: UpdateKind.insert),
+          ]);
+        }
+      });
+    }
     await _followKinds(sources);
   });
+
+  /// 每個書源一句寫入指令與它的值，和 [Batch.insertAllOnConflictUpdate] 組出來
+  /// 的一樣。只組字、不碰資料庫：裡面那個資料庫物件從頭到尾沒有打開。
+  static Future<List<(String, List<Object?>)>> _composeUpserts(
+    List<BookSource> sources,
+  ) => Isolate.run(() {
+    final unopened = AppDatabase.connected(
+      DatabaseConnection(NativeDatabase.memory()),
+    );
+    final insert = unopened.into(unopened.bookSources);
+    final rows = <(String, List<Object?>)>[];
+    for (final source in sources) {
+      final row = BookSourceToInsertable(source).toInsertable();
+      final made = insert.createContext(
+        row,
+        InsertMode.insert,
+        onConflict: DoUpdate((_) => row),
+      );
+      // 每一句的字都一樣，共用同一份，交給資料庫時不必逐份比對。
+      final sql = made.sql;
+      final last = rows.lastOrNull?.$1;
+      rows.add((sql == last ? last! : sql, made.boundVariables));
+    }
+    return rows;
+  }, debugName: 'book-source-upserts');
 
   /// 每本書跟著它的書源現在的類型：還原備份時書與書源分開寫進來，寫的
   /// 先後照 ZIP 裡的檔案順序，兩邊都寫完再對一次。
@@ -404,7 +452,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   /// 蓋掉；只改位置變了的，中途失敗一筆都不改。傳回有沒有動。
   Future<bool> reorder(List<String> Function(List<String> urls) arrange) =>
       transaction(() async {
-        final before = await _storedOrders();
+        final before = await storedOrders();
         final urls = before.keys.toList(growable: false);
         final arranged = arrange(urls);
         if (listEquals(arranged, urls)) return false;
@@ -429,7 +477,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   });
 
   /// 每個書源現在的順序值，照手動順序列出。
-  Future<Map<String, int>> _storedOrders() async => {
+  Future<Map<String, int>> storedOrders() async => {
     for (final row in await customSelect(
       'SELECT bookSourceUrl, customOrder FROM book_sources $_orderClause',
       readsFrom: {bookSources},
@@ -565,7 +613,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   /// 順序值重複或離譜時照目前的先後改成連號。讀與寫在同一筆交易裡：開 App
   /// 時同步也在跑，剛同步進來的順序不會被讀到的舊順序蓋掉。
   Future<void> adjustSortNumbers() => transaction(() async {
-    final before = await _storedOrders();
+    final before = await storedOrders();
     final needsAdjustment =
         before.values.toSet().length != before.length ||
         before.values.any((order) => order < -99999 || order > 99999);

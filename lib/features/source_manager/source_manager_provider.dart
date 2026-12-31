@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -348,16 +349,9 @@ class SourceImportService {
   Future<List<BookSource>> _prepareImportSources(
     List<BookSource> sources,
   ) async {
-    final orderByUrl = <String, int>{};
-    var maxOrder = -1;
-    for (final source in await _dao.getAllPart()) {
-      orderByUrl[source.bookSourceUrl] = source.customOrder;
-      if (source.customOrder > maxOrder) {
-        maxOrder = source.customOrder;
-      }
-    }
-
-    final assignedOrderByUrl = Map<String, int>.from(orderByUrl);
+    // 只讀順序：整份摘要幾百筆轉成物件也會佔住畫面。
+    final assignedOrderByUrl = await _dao.storedOrders();
+    final maxOrder = assignedOrderByUrl.values.fold(-1, math.max);
     var nextOrder = maxOrder + 1;
     for (final source in sources) {
       final existingOrder = assignedOrderByUrl[source.bookSourceUrl];
