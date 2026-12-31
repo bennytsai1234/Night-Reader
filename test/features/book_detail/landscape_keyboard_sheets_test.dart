@@ -31,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/chinese_dictionary.dart';
 import '../../support/cover_site.dart';
+import '../../support/large_text.dart' show AndroidLargestTextScaler;
 import '../../support/opener.dart';
 import '../../support/picture_bytes.dart';
 import '../../support/tap_reach.dart';
@@ -123,8 +124,9 @@ void main() {
   }
 
   Future<BookDetailChangeSourceProvider> openSourceSheet(
-    WidgetTester tester,
-  ) async {
+    WidgetTester tester, {
+    TextScaler? textScaler,
+  }) async {
     final provider = await tester.runAsync(() async {
       final sourceDao = BookSourceDao(db);
       for (var i = 0; i < _count; i++) {
@@ -150,12 +152,15 @@ void main() {
       (context) => AppBottomSheet.showCustom<void>(
         context: context,
         isScrollControlled: true,
-        builder: (_) => ChangeSourceSheet(
-          book: book,
-          onSelectSource: (source, _) async {
-            picked = source.origin;
-            return (success: false, message: '');
-          },
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+          child: ChangeSourceSheet(
+            book: book,
+            onSelectSource: (source, _) async {
+              picked = source.origin;
+              return (success: false, message: '');
+            },
+          ),
         ),
       ),
       theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -680,6 +685,124 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         await tester.pump(const Duration(seconds: 1));
       }
+    });
+
+    for (final (size, look, scaler, height) in [
+      (const Size(360, 640), '1.5 倍', const TextScaler.linear(1.5), 280.0),
+      (const Size(360, 720), '1.5 倍', const TextScaler.linear(1.5), 300.0),
+      (
+        const Size(390, 844),
+        'Android 最大',
+        const AndroidLargestTextScaler(),
+        320.0,
+      ),
+      (
+        const Size(412, 915),
+        'Android 最大',
+        const AndroidLargestTextScaler(),
+        350.0,
+      ),
+    ]) {
+      for (final (how, steps) in [('一次到位', 1), ('逐格升起', 18)]) {
+        testWidgets(
+          '${size.width.toInt()}×${size.height.toInt()}、$look字級、鍵盤$how：'
+          '捲到中段再點看得見的篩選框，不改字就收鍵盤，結果一直是同一筆',
+          (tester) async {
+            screen(tester, size);
+            final provider = await openSourceSheet(tester, textScaler: scaler);
+            // 測試的字型比較寬，狀態字換成好幾行會把結果擠出畫面。
+            provider
+              ..status = '完成'
+              ..applyFilter('');
+            await tester.pump();
+            // 捲到清單尾端，停穩。
+            for (var i = 0; i < 7; i++) {
+              await dragUp(tester, 80);
+            }
+            final first = shownRows(tester).keys.first;
+            expect(offset(tester), greaterThan(200));
+            expect(
+              visible(tester, find.byType(TextField), size.height),
+              isTrue,
+            );
+            await tester.tap(find.byType(TextField));
+            await tester.pump();
+            final rise = [for (var i = 1; i <= steps; i++) height * i / steps];
+            for (final heights in [
+              rise,
+              [...rise.reversed.skip(1), 0.0],
+            ]) {
+              await turn(
+                tester,
+                size,
+                heights,
+                each: (h) {
+                  expect(focused(tester), isTrue, reason: '鍵盤 $h');
+                  expect(
+                    visible(tester, find.byType(TextField), size.height - h),
+                    isTrue,
+                    reason: '鍵盤 $h',
+                  );
+                  expect(
+                    shownRows(tester).keys.firstOrNull,
+                    first,
+                    reason: '鍵盤 $h',
+                  );
+                },
+              );
+              expect(shownRows(tester).keys.firstOrNull, first);
+            }
+
+            // 為了留在原地，最後一筆下面可能空著；往回捲再捲到底就貼齊。
+            final list = tester.getRect(find.byType(CustomScrollView));
+            await tester.dragFrom(list.center, const Offset(0, 200));
+            await tester.pumpAndSettle();
+            await dragUp(tester, 600);
+            await tester.pumpAndSettle();
+            final last = tester
+                .getRect(rowOf(shownRows(tester).keys.last))
+                .bottom;
+            expect(list.bottom - last, inInclusiveRange(0, 40));
+          },
+        );
+      }
+    }
+
+    testWidgets('篩選框被鍵盤遮住時，再打字會露出來；手指按著清單時不捲', (tester) async {
+      screen(tester, landscape);
+      await openSourceSheet(tester);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await keyboard(tester, 230);
+      void hide() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(CustomScrollView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .jumpTo(0);
+      hide();
+      await tester.pump();
+      expect(visible(tester, find.byType(TextField), 390 - 230), isFalse);
+      await tester.enterText(find.byType(TextField), '書源');
+      await tester.pumpAndSettle();
+      expect(visible(tester, find.byType(TextField), 390 - 230), isTrue);
+
+      hide();
+      await tester.pump();
+      final list = tester.getRect(find.byType(CustomScrollView));
+      final finger = await tester.startGesture(
+        list.bottomCenter - const Offset(0, 8),
+      );
+      await tester.pump();
+      tester.renderObject(find.byType(EditableText)).showOnScreen();
+      await tester.pump();
+      expect(offset(tester), 0);
+      await finger.up();
     });
 
     testWidgets('橫拿改了篩選字，還在捲到游標就轉回直拿，不會再被推走', (tester) async {

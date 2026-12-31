@@ -1,6 +1,6 @@
+import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -42,6 +42,10 @@ class ChangeSourceScrollController extends ScrollController {
   /// 上一次排的 [_Spot.above]，篩選框不在清單裡就是 0。
   double _above = 0;
 
+  /// 捲到清單尾端時鍵盤收起、清單變高，為了留在原地，最後一筆下面空出多少；
+  /// 往回捲多少就少多少。
+  double _slack = 0;
+
   /// 自動捲動之前在哪裡；讀者一捲動就作廢。
   _Spot? _origin;
 
@@ -78,17 +82,32 @@ class _ChangeSourcePosition extends ScrollPositionWithSingleContext {
 
   final ChangeSourceScrollController controller;
 
-  /// 正在捲到游標：[_revealing] 是當下，[_reveal] 是還在播的動畫。
+  /// 正在露出篩選框：[_revealing] 是當下，[_reveal] 是還在播的動畫。
   bool _revealing = false;
   ScrollActivity? _reveal;
 
   _Spot get _here => (pixels: pixels, above: controller._above);
 
-  /// [scroll] 是為了露出篩選框、游標而捲，不是讀者捲的。
-  void _revealField(VoidCallback scroll) {
+  static RenderSliver _sliver(GlobalKey key) =>
+      key.currentContext!.findRenderObject()! as RenderSliver;
+
+  /// 至少要捲到哪裡，篩選框才整個看得見；它停在最上面，再往後捲也都看得見。
+  double get _fieldVisibleFrom {
+    final field = _sliver(controller.pinned);
+    final top = field.constraints.precedingScrollExtent;
+    return math.min(
+      top,
+      top + field.geometry!.scrollExtent - viewportDimension,
+    );
+  }
+
+  /// 輸入框要求露出來：看得見就不動，手指按著清單也不動。這不算讀者捲的。
+  void _revealField(Duration duration, Curve curve) {
+    final target = _fieldVisibleFrom;
+    if (_held || pixels >= target) return;
     controller._origin ??= _here;
     _revealing = true;
-    scroll();
+    unawaited(moveTo(target, duration: duration, curve: curve));
     _revealing = false;
     _reveal = activity is DrivenScrollActivity ? activity : null;
   }
@@ -101,31 +120,31 @@ class _ChangeSourcePosition extends ScrollPositionWithSingleContext {
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
-    final target = clampDouble(_settle(), minScrollExtent, maxScrollExtent);
+    final target = _settle(maxScrollExtent);
     if (target != pixels) {
       correctBy(target - pixels);
       return false;
     }
-    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+    return super.applyContentDimensions(
+      minScrollExtent,
+      maxScrollExtent + controller._slack,
+    );
   }
 
-  /// 清單剛排好，該捲到哪裡。
-  double _settle() {
+  /// 清單剛排好、最多捲到 [end]，該捲到哪裡。
+  double _settle(double end) {
     final c = controller;
     final here = _here;
     final resized = c.screen != c._screen;
     final changed = resized || c.compact != c._compact;
-    final shrunk = viewportDimension < c._viewport;
+    final grown = viewportDimension - c._viewport;
     c._screen = c.screen;
     c._compact = c.compact;
     c._viewport = viewportDimension;
 
-    RenderSliver sliver(GlobalKey key) =>
-        key.currentContext!.findRenderObject()! as RenderSliver;
-    final field = c.compact ? sliver(c.pinned) : null;
-    final top = field?.constraints.precedingScrollExtent ?? 0;
-    final height = field?.geometry!.scrollExtent ?? 0;
-    c._above = sliver(c.results).constraints.precedingScrollExtent - height;
+    c._above =
+        _sliver(c.results).constraints.precedingScrollExtent -
+        (c.compact ? _sliver(c.pinned).geometry!.scrollExtent : 0);
 
     var target = pixels;
     if (changed) {
@@ -135,12 +154,20 @@ class _ChangeSourcePosition extends ScrollPositionWithSingleContext {
           ? 0
           : math.max(0, from.pixels - from.above + c._above);
     }
-    if ((changed || shrunk) && c.keyboard && _typing && !_held) {
-      target = math.max(
-        target,
-        math.min(top, top + height - viewportDimension),
-      );
+    if (c.compact &&
+        (changed || grown < 0) &&
+        c.keyboard &&
+        _typing &&
+        !_held) {
+      target = math.max(target, _fieldVisibleFrom);
     }
+    final over = math.max(0.0, target - end);
+    if (!changed && grown == 0) {
+      c._slack = math.min(over, c._slack);
+    } else {
+      c._slack = resized ? 0 : over;
+    }
+    target = math.min(target, end + c._slack);
     if (target != pixels) c._origin ??= here;
     return target;
   }
@@ -155,7 +182,9 @@ class _ChangeSourcePosition extends ScrollPositionWithSingleContext {
       null;
 }
 
-/// 包住篩選框：從裡面要求露出來的捲動（輸入框捲到游標）都是自動捲動。
+/// 包住篩選框：輸入框要求捲到游標時，只在篩選框沒有整個看得見時才捲。Flutter
+/// 會捲到它在清單裡原本的位置，不管它是不是已經停在最上面，捲到中段的結果
+/// 就跳回開頭。
 class ChangeSourceFieldReveal extends SingleChildRenderObjectWidget {
   const ChangeSourceFieldReveal({
     super.key,
@@ -182,11 +211,7 @@ class _RenderFieldReveal extends RenderProxyBox {
     Duration duration = Duration.zero,
     Curve curve = AppMotion.scrollCurve,
   }) => (controller.position as _ChangeSourcePosition)._revealField(
-    () => super.showOnScreen(
-      descendant: descendant,
-      rect: rect,
-      duration: duration,
-      curve: curve,
-    ),
+    duration,
+    curve,
   );
 }
