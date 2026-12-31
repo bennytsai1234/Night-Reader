@@ -5,9 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
-import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
-import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_cover.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -1009,7 +1007,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
       // 原生 Scrollable 連單純的點擊也會發出零位移的拖動開始。
       final byFinger = notification.dragDetails != null;
       if (byFinger && _finger != _FingerScroll.dragging) {
-        _alignFirstScroll(notification);
         // 先記成拖動：收掉選取、取消跳轉時同步通知的監聽者看到的就是手指在捲。
         _setFinger(_FingerScroll.dragging);
         _touch.clear();
@@ -1293,17 +1290,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
         }
       }),
     );
-  }
-
-  void _alignFirstScroll(ScrollUpdateNotification notification) {
-    final start = NativeTouchBinding.samplingStart;
-    final ratio = _documentIndex.pixelRatio;
-    final delta = notification.scrollDelta;
-    if (start == null || ratio == null || delta == null) return;
-    final pixels = notification.metrics.pixels;
-    final align = RenderReaderPixelAlignment.alignedPhysicalOffset;
-    if (align(pixels * ratio) == align((pixels - delta) * ratio)) return;
-    unawaited(ReaderDeviceChannel.firstScroll(start));
   }
 
   static bool _isDragNotification(ScrollNotification notification) =>
@@ -1869,20 +1855,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
                 child: child,
               ),
             ),
-            child: Listener(
-              onPointerDown: (event) {
-                if (event.kind == ui.PointerDeviceKind.touch &&
-                    !_veilHoldsText &&
-                    !_isUserFlingInProgress()) {
-                  unawaited(
-                    ReaderDeviceChannel.watchScroll(
-                      event.timeStamp.inMilliseconds,
-                    ),
-                  );
-                }
-              },
-              child: readerStack,
-            ),
+            child: readerStack,
           ),
         );
         return ColoredBox(

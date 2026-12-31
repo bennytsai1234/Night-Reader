@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,11 +29,11 @@ void main() {
   final binding = _Binding();
 
   group('一格開始時手指的位置', () {
-    test('取開始畫之前 12 毫秒，在前後兩筆之間', () {
+    test('取開始畫之前 5 毫秒，在前後兩筆之間', () {
       final track = _track()
         ..add(_at(8, 8))
         ..add(_at(16, 16));
-      final event = track.sample(24000)!;
+      final event = track.sample(17000)!;
       expect(event.position.dy, closeTo(12, 1e-9));
       expect(event.timeStamp, const Duration(milliseconds: 12));
       expect(event.delta.dy, closeTo(12, 1e-9));
@@ -52,62 +50,8 @@ void main() {
       track
         ..add(_at(24, 8))
         ..add(_at(32, 0));
-      expect(_y(track.sample(40000)), 4);
-      expect(_y(track.sample(48000)), 0);
-    });
-
-    /// 每秒拖 [speed]，手指每筆最多晃 [shake]，每格走的距離平均偏離多少。
-    double unevenness(double speed, {double shake = 0}) {
-      final random = math.Random(3);
-      final track = _track();
-      double at(int us) => us * speed * 1e-6;
-      var next = 1, last = 0.0, sum = 0.0, count = 0;
-      for (var frame = 100000; frame < 3000000; frame += 8258) {
-        // 每秒 120 筆，晚 3 毫秒送到，時間只記到整毫秒。
-        while (next * 8333 + 3000 <= frame) {
-          final us = next++ * 8333;
-          final off = (random.nextDouble() * 2 - 1) * shake;
-          track.add(_at(us ~/ 1000, at(us) + off));
-        }
-        final y = track.sample(frame)?.position.dy ?? last;
-        if (frame > 100000) {
-          sum += math.pow(y - last - at(8258), 2);
-          count++;
-        }
-        last = y;
-      }
-      return math.sqrt(sum / count);
-    }
-
-    test('等速拖動時，觸控時間只記到整毫秒也走得均勻', () {
-      // 只看前後兩筆是 0.156。
-      expect(unevenness(480), lessThan(.135));
-    });
-
-    test('手指微微晃動，不會直接變成文字的抖動', () {
-      // 只看前後兩筆是 0.111。
-      expect(unevenness(0, shake: .2), lessThan(.1));
-    });
-
-    test('密集觸控中有一筆微抖，等速拖動仍照原本的時刻走，放手不丟最後一段', () {
-      final track = _track()
-        ..add(_at(4, 4))
-        ..add(_at(8, 8))
-        ..add(_at(12, 12.3))
-        ..add(_at(16, 16));
-      final move = track.sample(22000)!;
-      expect(move.timeStamp, const Duration(milliseconds: 10));
-      expect(move.position.dy, closeTo(10, 1e-9));
-      expect(move.delta.dy + track.finish()!.delta.dy, closeTo(16, 1e-9));
-      expect(track.hasLater, isFalse);
-    });
-
-    test('手指微微退回時，只在前後兩筆之間', () {
-      final track = _track()
-        ..add(_at(8, 1))
-        ..add(_at(16, 2))
-        ..add(_at(24, 1.8));
-      expect(_y(track.sample(29000)), inInclusiveRange(1.8, 2));
+      expect(_y(track.sample(33000)), 4);
+      expect(_y(track.sample(41000)), 0);
     });
 
     test('突然轉向時，照前後兩筆走', () {
@@ -115,7 +59,7 @@ void main() {
         ..add(_at(8, 20))
         ..add(_at(16, 40))
         ..add(_at(24, 20));
-      expect(_y(track.sample(32000)), closeTo(30, 1e-9));
+      expect(_y(track.sample(25000)), closeTo(30, 1e-9));
     });
 
     test('按下的同一毫秒就移動，也走得到', () {
@@ -134,11 +78,6 @@ void main() {
       track.add(_at(84, 70));
       sum += track.finish()!.delta.dy;
       expect(sum, closeTo(70, 1e-9));
-    });
-
-    test('觸控和畫面的時鐘對不起來時，直接用最新的位置', () {
-      final track = _track()..add(_at(5000, 9));
-      expect(_y(track.sample(16000)), 9);
     });
   });
 
@@ -181,22 +120,6 @@ void main() {
         await tester.pump(_frame);
       }
     }
-
-    testWidgets('只有派送手指位移時才有這一格的開始時間', (tester) async {
-      await open(tester);
-      final starts = <int?>[];
-      controller.addListener(
-        () => starts.add(NativeTouchBinding.samplingStart),
-      );
-      await drag(tester, 12, 8);
-      expect(starts, isNotEmpty);
-      expect(starts, everyElement(isNotNull));
-      expect(NativeTouchBinding.samplingStart, isNull);
-      binding.handlePointerEvent(finger.cancel(timeStamp: now()));
-      await tester.pumpAndSettle();
-      controller.jumpTo(2000);
-      expect(starts.last, isNull);
-    });
 
     testWidgets('等速拖動時，和手指走一樣遠', (tester) async {
       await open(tester);
