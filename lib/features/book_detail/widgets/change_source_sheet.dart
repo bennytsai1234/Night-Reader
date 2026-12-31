@@ -23,6 +23,7 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/source/book_detail_change_source_provider.dart';
 import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_filter_bar.dart';
 import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_item.dart';
+import 'package:night_reader/features/book_detail/widgets/change_source_scroll.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -260,7 +261,9 @@ class _ChangeSourceContent extends StatefulWidget {
 
 class _ChangeSourceContentState extends State<_ChangeSourceContent>
     with HiddenFirstFrame {
-  final TextEditingController _filterController = TextEditingController();
+  late final TextEditingController _filterController = TextEditingController()
+    ..addListener(_onFilterText);
+  String _filterText = '';
   bool _isSwitchingSource = false;
 
   /// 單章借源打開了目錄的那個書源；null 時列書源。
@@ -274,9 +277,57 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
   /// 篩選框在固定位置與清單裡之間搬動時帶著輸入焦點。
   final _filterKey = GlobalKey();
 
+  final _scroll = ChangeSourceScrollController();
+
+  /// 面板佔螢幕高度的比例。
+  static const double _heightFactor = 0.75;
+
+  /// 固定在清單上方的那幾塊加一點結果要多高：一般字級 320，字放大時跟著
+  /// 長。最大字級時那幾塊約 450，搜尋中的狀態字換成四行時約 570。
+  static double _neededOf(BuildContext context) {
+    final size = AppTextStyles.bodySm.fontSize!;
+    final scale = MediaQuery.textScalerOf(context).scale(size) / size;
+    return 320 + 300 * math.max(0, scale - 1);
+  }
+
+  /// 頁首到狀態列和結果一起捲（[AppBottomSheet.isCompact]）。畫面大小與字級
+  /// 沒變時，換過去就維持到關掉面板：拖結果會收起鍵盤，跟著換回來的話，整個
+  /// 版面會在手指下換掉。
+  bool _compact = false;
+  (Size, double)? _measured;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final media = MediaQuery.of(context);
+    final needed = _neededOf(context);
+    final measured = (media.size, needed);
+    if (measured != _measured) _compact = false;
+    _measured = measured;
+    _compact =
+        _compact ||
+        AppBottomSheet.isCompact(
+          media,
+          needed: needed,
+          maxHeightFactor: _heightFactor,
+        );
+    _scroll
+      ..screen = measured
+      ..compact = _compact
+      ..keyboard = media.viewInsets.bottom > 0;
+  }
+
+  /// 游標移動也會通知，字真的變了才算改了篩選。
+  void _onFilterText() {
+    if (_filterController.text == _filterText) return;
+    _filterText = _filterController.text;
+    _scroll.filterChanged();
+  }
+
   @override
   void dispose() {
     _borrowing?.cancel();
+    _scroll.dispose();
     _filterController.dispose();
     super.dispose();
   }
@@ -309,15 +360,16 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
   ) {
     final chrome = AppChrome.of(context);
     final media = MediaQuery.of(context);
-    final compact = AppBottomSheet.isCompact(media);
+    final compact = _compact;
+    final height = compact
+        ? math.min(
+            media.size.height * _heightFactor,
+            AppBottomSheet.compactMaxHeight(context),
+          )
+        : media.size.height * _heightFactor;
     final header = _buildHeader(provider);
     return Container(
-      height: compact
-          ? math.min(
-              media.size.height * 0.75,
-              AppBottomSheet.compactMaxHeight(context),
-            )
-          : media.size.height * 0.75,
+      height: height,
       decoration: BoxDecoration(
         color: chrome.groupedBackground,
         borderRadius: AppRadius.topSheetXl,
@@ -326,7 +378,8 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 矮的面板（手機橫拿）把頁首到狀態列放進清單，和結果一起捲。
+          // 矮的面板（手機橫拿、小手機字放到最大）把頁首到狀態列放進清單，
+          // 和結果一起捲。
           if (!compact || firstFrameHidden) header,
           // 面板還在畫面外的那一格先建頁首，其餘下一格補（ADR 0037 策略一）。
           if (!firstFrameHidden) ...[
@@ -343,28 +396,36 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
             ],
             Expanded(
               child: CustomScrollView(
+                controller: _scroll,
                 slivers: [
                   if (compact) ...[
                     SliverToBoxAdapter(child: header),
                     SliverToBoxAdapter(
                       child: BookDetailChangeSourceGroupBar(provider: provider),
                     ),
-                    // 篩選框停在最上面，結果捲上去也看得到；上下留的空白讓
-                    // 它點得到的範圍有 44 高。
+                    // 篩選框停在最上面，結果捲上去也看得到；點擊範圍用上下
+                    // 留的空白補到 44 高。
                     PinnedHeaderSliver(
-                      child: ColoredBox(
-                        color: chrome.groupedBackground,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: AppSpacing.sm),
-                            BookDetailChangeSourceFilterField(
-                              key: _filterKey,
-                              provider: provider,
-                              controller: _filterController,
-                            ),
-                            _progressGap(),
-                          ],
+                      key: _scroll.pinned,
+                      child: ChangeSourceFieldReveal(
+                        controller: _scroll,
+                        child: ColoredBox(
+                          color: chrome.groupedBackground,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SizedBox(height: AppSpacing.sm),
+                              HitSlop.toMinSize(
+                                const Size(0, AppGlass.buttonSize),
+                                child: BookDetailChangeSourceFilterField(
+                                  key: _filterKey,
+                                  provider: provider,
+                                  controller: _filterController,
+                                ),
+                              ),
+                              _progressGap(),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -372,6 +433,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
                     SliverToBoxAdapter(child: _currentStatus(provider, notice)),
                   ],
                   SliverIgnorePointer(
+                    key: _scroll.results,
                     ignoring: _isSwitchingSource,
                     // 整份清單一起灰掉，換完或沒換成就恢復。
                     sliver: DisabledDim.sliver(

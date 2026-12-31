@@ -210,6 +210,22 @@ void main() {
       }
     }
 
+    testWidgets('只有派送手指位移時才有這一格的開始時間', (tester) async {
+      await open(tester);
+      final starts = <int?>[];
+      controller.addListener(
+        () => starts.add(NativeTouchBinding.samplingStart),
+      );
+      await drag(tester, 12, 8);
+      expect(starts, isNotEmpty);
+      expect(starts, everyElement(isNotNull));
+      expect(NativeTouchBinding.samplingStart, isNull);
+      binding.handlePointerEvent(finger.cancel(timeStamp: now()));
+      await tester.pumpAndSettle();
+      controller.jumpTo(2000);
+      expect(starts.last, isNull);
+    });
+
     testWidgets('等速拖動時，和手指走一樣遠', (tester) async {
       await open(tester);
       await drag(tester, 30, 4);

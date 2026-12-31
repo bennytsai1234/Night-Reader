@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(scroll_start LANGUAGES C)
+add_library(scroll_start SHARED scroll_start.c)
+target_compile_definitions(scroll_start PRIVATE __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__)
+target_compile_options(scroll_start PRIVATE -Werror=unguarded-availability)
+target_link_libraries(scroll_start android)
