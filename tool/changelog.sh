@@ -69,7 +69,7 @@ app_files() {
 $files"
   done
   # 只留整段比起來還有差異的檔案：改了又改回來的不算。
-  printf '%s\n' "$touched" | app_paths | sort -u | CHANGED=$changed awk '
+  printf '%s\n' "$touched" | app_paths | LC_ALL=C sort -u | CHANGED=$changed awk '
     BEGIN { n = split(ENVIRON["CHANGED"], lines, "\n"); for (i = 1; i <= n; i++) keep[lines[i]] = 1 }
     $0 in keep
   '
