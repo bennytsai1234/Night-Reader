@@ -348,6 +348,9 @@ final class TouchTrack {
   /// 不是抖動。
   static const double _shakeLimit = .5;
 
+  /// 手指走直線時，旁邊那一軸每格晃這麼多（邏輯像素）不算轉向或變快。
+  static const double _wobble = .5;
+
   /// 推算觸控的間隔最多看幾筆，少於 [_fewestTimed] 筆時不推算。
   static const int _timed = 13;
   static const int _fewestTimed = 5;
@@ -598,11 +601,22 @@ final class TouchTrack {
   int sinceMove(int time) => math.max(0, time - _latency - _movedAt);
 
   /// 已經放開，下一格 [next] 就會走完，而且從 [from] 剩下的路比上一格走的 [before]
-  /// 還短。分兩格走會特別慢，這一格就走完，接著滑。
-  bool slowsToEnd(int next, Offset from, Offset before) =>
-      ended &&
-      next - _latency >= _path.last.$1 &&
-      (_path.last.$2 - from).distance < before.distance;
+  /// 還短。分兩格走會特別慢，這一格就走完，接著滑。中途折返的照原本一格一格走。
+  bool slowsToEnd(int next, Offset from, Offset before) {
+    if (!ended || next - _latency < _path.last.$1) return false;
+    final left = [from, _sent, for (final (_, at) in _path.skip(1)) at];
+    // 直向和橫向分開看，斜著拖時清單只走其中一邊。
+    bool slows(double Function(Offset) axis) {
+      final way = axis(before).sign;
+      for (var i = 1; i < left.length; i++) {
+        if ((axis(left[i]) - axis(left[i - 1])) * way < -_wobble) return false;
+      }
+      return (axis(left.last) - axis(from)).abs() <=
+          axis(before).abs() + _wobble;
+    }
+
+    return slows((at) => at.dx) && slows((at) => at.dy);
+  }
 
   /// 直接走到最後的位置。
   PointerMoveEvent? finish() {

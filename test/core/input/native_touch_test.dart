@@ -144,6 +144,54 @@ void main() {
       expect(_y(track.sample(31500)), closeTo(30, 1e-9));
     });
 
+    group('放開後剩下的路比上一格短，才一格走完', () {
+      /// 上一格走 [before]，接著兩筆各走 [next] 與 [last] 後放開。
+      bool slows(Offset before, Offset next, Offset last) {
+        PointerMoveEvent move(int ms, Offset at) => PointerMoveEvent(
+          timeStamp: Duration(milliseconds: ms),
+          position: at,
+        );
+        final track = _track()
+          ..add(move(8, before))
+          ..add(move(16, before + next))
+          ..add(move(24, before + next + last))
+          ..rest.add(
+            const PointerUpEvent(timeStamp: Duration(milliseconds: 25)),
+          );
+        // 走到第二筆，第一筆在上一格走完。
+        track.sample(27500);
+        return track.slowsToEnd(35833, before, before);
+      }
+
+      test('慢下來', () {
+        expect(
+          slows(const Offset(.2, -8), const Offset(0, -3), const Offset(0, -1)),
+          isTrue,
+        );
+      });
+
+      test('等速時不合併，不會一格走兩格的路', () {
+        expect(
+          slows(const Offset(0, -8), const Offset(0, -8), const Offset(0, -8)),
+          isFalse,
+        );
+      });
+
+      test('中途折返', () {
+        expect(
+          slows(const Offset(0, -8), const Offset(0, -7), const Offset(0, 6)),
+          isFalse,
+        );
+      });
+
+      test('斜著拖，直向變快', () {
+        expect(
+          slows(const Offset(12, -2), const Offset(0, -5), const Offset(0, -5)),
+          isFalse,
+        );
+      });
+    });
+
     test('按下的同一毫秒就移動，也走得到', () {
       final track = _track()..add(_at(0, 3));
       expect(_y(track.sample(20000)), 3);
