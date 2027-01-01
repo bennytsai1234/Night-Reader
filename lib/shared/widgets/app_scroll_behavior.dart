@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -93,6 +95,36 @@ mixin ReleaseFling on ScrollPhysics {
     return drag.drag(position, apply);
   }
 
+  /// 手指離開前常先慢下來，慣性接手又變快，中間那一格特別短。沿慣性多走一點，
+  /// 讓這一格不短於前一格，也不超過慣性的第一格。終點不變，只早到不到兩格。
+  double _filled(
+    ScrollPosition position,
+    Simulation fling,
+    ReleaseSteps steps,
+  ) {
+    final box = position.context.storageContext.findRenderObject();
+    if (box is! RenderBox || !box.attached) return 0;
+    final origin = box.globalToLocal(Offset.zero);
+    final period =
+        steps.period.inMicroseconds /
+        Duration.microsecondsPerSecond /
+        timeDilation;
+    final first = fling.x(period) - fling.x(0);
+    final way = axisDirectionIsReversed(position.axisDirection)
+        ? first.sign
+        : -first.sign;
+    // 沿慣性的方向走了多少內容座標。
+    double along(Offset step) {
+      final local = box.globalToLocal(step) - origin;
+      return way * (position.axis == Axis.vertical ? local.dy : local.dx);
+    }
+
+    final now = along(steps.now);
+    final short = math.min(along(steps.before), first.abs()) - now;
+    if (now < 0 || short <= 0) return 0;
+    return TouchGlide.timeAt(fling, short, to: period * 2);
+  }
+
   @override
   Simulation? createBallisticSimulation(
     ScrollMetrics position,
@@ -127,7 +159,11 @@ mixin ReleaseFling on ScrollPhysics {
         if (motion != null) return _StartedSimulation(motion, at + lead);
       }
     }
-    return lead == 0 ? simulation : _StartedSimulation(simulation, lead);
+    final started = switch (fling.steps) {
+      final steps? => math.max(lead, _filled(position, simulation, steps)),
+      null => lead,
+    };
+    return started == 0 ? simulation : _StartedSimulation(simulation, started);
   }
 }
 
