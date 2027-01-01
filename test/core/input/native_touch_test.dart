@@ -114,15 +114,26 @@ void main() {
 
     test('觸控停一陣子再來，不拿之前的間隔推算', () {
       final track = _track();
-      for (var ms = 8; ms <= 48; ms += 8) {
+      for (final ms in [4, 18, 32, 46, 61]) {
         track.add(_at(ms, ms.toDouble()));
       }
-      track
-        ..add(_at(75, 75))
-        ..add(_at(83, 83));
-      final move = track.sample(90500)!;
-      expect(move.timeStamp, const Duration(microseconds: 79500));
-      expect(move.position.dy, closeTo(79, 1e-9));
+      // 沿用之前的間隔會推成 61.125。
+      expect(track.finish()!.timeStamp, const Duration(microseconds: 61500));
+    });
+
+    test('推算的時刻不跨到下一毫秒，停住 41 毫秒才放開不算甩', () {
+      final track = _track();
+      for (final ms in [4, 9, 12, 16, 20]) {
+        track.add(_at(ms, ms.toDouble()));
+      }
+      expect(
+        track.finish()!.timeStamp,
+        lessThan(const Duration(milliseconds: 21)),
+      );
+      track.rest.add(
+        const PointerUpEvent(timeStamp: Duration(milliseconds: 61)),
+      );
+      expect(track.canFling, isFalse);
     });
 
     test('突然轉向時，照前後兩筆走', () {
@@ -242,6 +253,31 @@ void main() {
       expect(steps.every((step) => step >= 0 && step < 21), isTrue);
       expect(steps.last, greaterThan(15));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('最後的移動和放開在同一毫秒，放開不會排到移動前面', (tester) async {
+      final times = <Duration>[];
+      await tester.pumpWidget(
+        Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) => times.add(event.timeStamp),
+          onPointerMove: (event) => times.add(event.timeStamp),
+          onPointerUp: (event) => times.add(event.timeStamp),
+          child: const SizedBox.expand(),
+        ),
+      );
+      const at = Offset(200, 300);
+      final finger = TestPointer(tester.nextPointer);
+      const later = Duration(milliseconds: 8);
+      binding
+        ..handlePointerEvent(finger.down(at))
+        ..handlePointerEvent(
+          finger.move(at + const Offset(0, 3), timeStamp: later),
+        )
+        ..handlePointerEvent(finger.up(timeStamp: later));
+      await tester.pump(_frame);
+      expect(times, hasLength(3));
+      expect(times[1] > times[0] && times[2] >= times[1], isTrue);
     });
 
     testWidgets('手指微微晃動，在長按門檻前放開，不算長按', (tester) async {

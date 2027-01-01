@@ -107,8 +107,12 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       _release = event is PointerCancelEvent
           ? TouchRelease._(event.pointer, Duration.zero, const [])
           : track.release(lead);
+      // 移動的時刻推算到毫秒以下，放開只有整毫秒，不能比最後的移動還早。
+      final sent = Duration(microseconds: track._sentAt);
       try {
-        super.handlePointerEvent(event);
+        super.handlePointerEvent(
+          event.timeStamp < sent ? event.copyWith(timeStamp: sent) : event,
+        );
       } finally {
         _release = outer;
       }
@@ -307,6 +311,7 @@ final class TouchTrack {
       _path = [(_time(down), down.position)],
       _recent = [(_time(down), down.position)],
       _movedAt = _time(down),
+      _movedStamp = _time(down),
       _sentAt = _time(down),
       _sent = down.position;
 
@@ -373,6 +378,9 @@ final class TouchTrack {
 
   /// 最後一次真的換位置的時刻。停著時系統仍可能重複送同一個位置。
   int _movedAt;
+
+  /// 同一刻照系統給的整毫秒。放開也是整毫秒，停了多久用這個比。
+  int _movedStamp;
   int _sentAt;
   Offset _sent;
 
@@ -385,8 +393,12 @@ final class TouchTrack {
 
   void add(PointerMoveEvent event) {
     glide.received();
-    final time = _exactTime(_time(event));
-    if (event.position != _path.last.$2) _movedAt = time;
+    final stamp = _time(event);
+    final time = _exactTime(stamp);
+    if (event.position != _path.last.$2) {
+      _movedAt = time;
+      _movedStamp = stamp;
+    }
     if (time <= _path.last.$1) {
       // 系統只給整毫秒，同一毫秒的兩筆留後面那筆。
       _path.last = (_path.last.$1, event.position);
@@ -420,16 +432,16 @@ final class TouchTrack {
     if (_stamps.length > _timed) _stamps.removeAt(0);
     // 每一筆真正的時刻都落在自己那一毫秒裡，取同時符合每一筆的那段的中間。
     var low = 0.0;
-    var high = 1000.0;
+    var high = 999.0;
     final last = _stamps.length - 1;
     if (_stamps.length >= _fewestTimed) {
       final period = (stamp - _stamps.first) / last;
       for (var i = 0; i < last; i++) {
         final late = stamp - _stamps[i] - period * (last - i);
         low = math.max(low, -late);
-        high = math.min(high, 1000 - late);
+        high = math.min(high, 999 - late);
       }
-      if (low > high) (low, high) = (0, 1000);
+      if (low >= high) (low, high) = (0, 999);
     }
     return _exact = stamp + ((low + high) / 2).round();
   }
@@ -497,7 +509,7 @@ final class TouchTrack {
     // 只移動一次看不出是不是連續移動，仍保留正常 60 Hz 短甩。
     final limit = _moves < 2 ? 17000 : _sampleBreak;
     return rest.first is PointerUpEvent &&
-        _time(rest.first) - _movedAt <= limit;
+        _time(rest.first) - _movedStamp <= limit;
   }
 
   /// 手指正在慢下來：最後 20 毫秒的速度不到再前面 30 毫秒的七成。慢慢收尾時
@@ -549,7 +561,8 @@ final class TouchTrack {
       _recent.sublist(math.max(0, _recent.length - _estimated));
 
   TouchRelease release(Duration lead) {
-    if (_time(rest.first) - _recent.last.$1 > _sampleBreak) {
+    if (_time(rest.first) - (_stamps.lastOrNull ?? _recent.last.$1) >
+        _sampleBreak) {
       return TouchRelease._(pointer, Duration.zero, const []);
     }
     return TouchRelease._(pointer, lead, _forSpeed, glide, !canFling);
