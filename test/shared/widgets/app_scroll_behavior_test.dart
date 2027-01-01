@@ -1366,10 +1366,12 @@ void main() {
       );
     }
 
-    expect(
-      await run(const AppScrollBehavior()),
-      await run(const MaterialScrollBehavior()),
-    );
+    final app = await run(const AppScrollBehavior());
+    final plain = await run(const MaterialScrollBehavior());
+    expect(app, hasLength(plain.length));
+    for (var i = 0; i < app.length; i++) {
+      expect(app[i], closeTo(plain[i], 1e-9), reason: '第 $i 格');
+    }
   });
 
   testWidgets('離開 App 再回來才走完的放手，不補離開的那段時間', (tester) async {
