@@ -5,9 +5,12 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/input/touch_glide.dart';
 
-/// 每一格開始時，決定手指現在在哪裡：取開始畫之前 5 毫秒的位置，和 Android 原生
-/// 一樣。只走收到的座標，不往前猜。Flutter 內建的重採樣固定往回取 38 毫秒，起步、
-/// 反向與停下都晚一大段。
+/// 每一格開始時，決定手指現在在哪裡：取開始畫之前 11 毫秒的位置。這是每一格
+/// 前後兩筆觸控幾乎都到齊的最短時間，再短就常停在最新一筆、下一格再補上。只走收到
+/// 的座標，不往前猜。Flutter 內建的重採樣固定往回取 38 毫秒，起步、反向與停下都晚
+/// 一大段。
+///
+/// 每次參考最近三筆觸控，手指的微抖與時間的零頭不會直接變成文字的抖動。
 ///
 /// 手指慢慢收尾後，手機常晚一兩格才說手指離開，這段由正在捲動的清單先接著滑
 /// （[TouchGlide]）。
@@ -308,10 +311,21 @@ final class TouchTrack {
       _sent = down.position;
 
   /// 畫面落後手指多久。
-  static const int _latency = 5000;
+  static const int _latency = 11000;
 
   /// 兩筆觸控間隔過大，不用它們估速。和 Flutter 的連續取樣界線相同。
   static const int _sampleBreak = 40000;
+
+  /// 三筆算出的位置和前後兩筆之間差這麼多（邏輯像素），是手指在變速或轉向，
+  /// 不是抖動。
+  static const double _shakeLimit = .5;
+
+  /// 推算觸控的間隔最多看幾筆，少於 [_fewestTimed] 筆時不推算。
+  static const int _timed = 13;
+  static const int _fewestTimed = 5;
+
+  /// 隔這麼久才來的觸控不算連續回報，間隔從這一筆重新算。
+  static const int _reportBreak = 14000;
 
   /// 估放手的速度最多用幾筆，和平台一樣。
   static const int _estimated = 20;
@@ -371,7 +385,7 @@ final class TouchTrack {
 
   void add(PointerMoveEvent event) {
     glide.received();
-    final time = _time(event);
+    final time = _exactTime(_time(event));
     if (event.position != _path.last.$2) _movedAt = time;
     if (time <= _path.last.$1) {
       // 系統只給整毫秒，同一毫秒的兩筆留後面那筆。
@@ -391,6 +405,35 @@ final class TouchTrack {
     reach = math.max(reach, (event.position - _start).distance);
   }
 
+  /// 最近幾筆觸控的時刻，照系統給的整毫秒，和最後一筆推算出的時刻。
+  final List<int> _stamps = [];
+  int _exact = 0;
+
+  /// 系統只給整毫秒，等速的手指換算成位置會忽快忽慢。回報的間隔固定，用最近幾筆
+  /// 推回 [stamp] 這一毫秒裡的時刻。看不出間隔時取這一毫秒的中間。
+  int _exactTime(int stamp) {
+    if (_stamps.isNotEmpty) {
+      if (stamp <= _stamps.last) return math.max(_exact, stamp);
+      if (stamp - _stamps.last > _reportBreak) _stamps.clear();
+    }
+    _stamps.add(stamp);
+    if (_stamps.length > _timed) _stamps.removeAt(0);
+    // 每一筆真正的時刻都落在自己那一毫秒裡，取同時符合每一筆的那段的中間。
+    var low = 0.0;
+    var high = 1000.0;
+    final last = _stamps.length - 1;
+    if (_stamps.length >= _fewestTimed) {
+      final period = (stamp - _stamps.first) / last;
+      for (var i = 0; i < last; i++) {
+        final late = stamp - _stamps[i] - period * (last - i);
+        low = math.max(low, -late);
+        high = math.min(high, 1000 - late);
+      }
+      if (low > high) (low, high) = (0, 1000);
+    }
+    return _exact = stamp + ((low + high) / 2).round();
+  }
+
   /// 在 [frame] 開始畫的這一格該送出的移動。沒有新的觸控時不送。
   PointerMoveEvent? sample(int frame) {
     final want = frame - _latency;
@@ -401,7 +444,39 @@ final class TouchTrack {
     _path.removeRange(0, next - 1);
     final (from, a) = _path[0];
     final (to, b) = _path[1];
-    return _move(want, Offset.lerp(a, b, (want - from) / (to - from))!);
+    final between = Offset.lerp(a, b, (want - from) / (to - from))!;
+    return _move(want, _steady(want, between, a, b));
+  }
+
+  /// 最近三筆連成的直線在 [want] 的位置，留在前後兩筆 [a]、[b] 之間。
+  /// 三筆不夠用時照兩筆之間的 [between]。
+  Offset _steady(int want, Offset between, Offset a, Offset b) {
+    final last = _recent.length - 1;
+    // 觸控每秒 240 次時隔一筆取，三筆涵蓋的時間才夠長。
+    final step = last >= 4 && _recent[last].$1 - _recent[last - 2].$1 < 12000
+        ? 2
+        : 1;
+    if (last < 2 * step) return between;
+    final (t0, p0) = _recent[last - 2 * step];
+    final (t1, p1) = _recent[last - step];
+    final (t2, p2) = _recent[last];
+    if (t0 >= want || t2 - t0 > 23000 || t1 - t0 < 2000 || t2 - t1 < 2000) {
+      return between;
+    }
+    final middle = (t0 + t1 + t2) / 3;
+    final (d0, d1, d2) = (t0 - middle, t1 - middle, t2 - middle);
+    final fit =
+        (p0 + p1 + p2) / 3 +
+        (p0 * d0 + p1 * d1 + p2 * d2) *
+            ((want - middle) / (d0 * d0 + d1 * d1 + d2 * d2));
+    double axis(double fit, double between, double a, double b) =>
+        (fit - between).abs() > _shakeLimit
+        ? between
+        : fit.clamp(math.min(a, b), math.max(a, b));
+    return Offset(
+      axis(fit.dx, between.dx, a.dx, b.dx),
+      axis(fit.dy, between.dy, a.dy, b.dy),
+    );
   }
 
   /// 到最後一筆為止，手指連續移動了幾次，最多數到三。起步前重送的位置不算，

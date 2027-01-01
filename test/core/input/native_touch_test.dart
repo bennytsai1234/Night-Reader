@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,15 +30,16 @@ double? _y(PointerMoveEvent? event) => event?.position.dy;
 void main() {
   final binding = _Binding();
 
+  // 系統只給整毫秒，只有幾筆時當作在那一毫秒的中間。
   group('一格開始時手指的位置', () {
-    test('取開始畫之前 5 毫秒，在前後兩筆之間', () {
+    test('取開始畫之前 11 毫秒，在前後兩筆之間', () {
       final track = _track()
         ..add(_at(8, 8))
         ..add(_at(16, 16));
-      final event = track.sample(17000)!;
-      expect(event.position.dy, closeTo(12, 1e-9));
-      expect(event.timeStamp, const Duration(milliseconds: 12));
-      expect(event.delta.dy, closeTo(12, 1e-9));
+      final event = track.sample(23500)!;
+      expect(event.position.dy, closeTo(12, .05));
+      expect(event.timeStamp, const Duration(microseconds: 12500));
+      expect(event.delta.dy, closeTo(12, .05));
       expect(track.hasLater, isTrue);
     });
 
@@ -50,8 +53,76 @@ void main() {
       track
         ..add(_at(24, 8))
         ..add(_at(32, 0));
-      expect(_y(track.sample(33000)), 4);
-      expect(_y(track.sample(41000)), 0);
+      expect(_y(track.sample(39500)), 4);
+      expect(_y(track.sample(48000)), 0);
+    });
+
+    /// 每秒拖 [speed]，手指每筆最多晃 [shake]，每格走的距離平均偏離多少。
+    double unevenness(double speed, {double shake = 0}) {
+      final random = math.Random(3);
+      final track = _track();
+      double at(int us) => us * speed * 1e-6;
+      var next = 1, last = 0.0, sum = 0.0, count = 0;
+      for (var frame = 100000; frame < 3000000; frame += 8258) {
+        // 每秒 130 筆，晚 3 毫秒送到，時間只記到整毫秒。
+        while (next * 7692 + 3000 <= frame) {
+          final us = next++ * 7692;
+          final off = (random.nextDouble() * 2 - 1) * shake;
+          track.add(_at(us ~/ 1000, at(us) + off));
+        }
+        final y = track.sample(frame)?.position.dy ?? last;
+        if (frame > 200000) {
+          sum += math.pow(y - last - at(8258), 2);
+          count++;
+        }
+        last = y;
+      }
+      return math.sqrt(sum / count);
+    }
+
+    test('等速拖動時，觸控時間只記到整毫秒也走得均勻', () {
+      // 不推算毫秒內的時刻是 0.113，只看前後兩筆是 0.139。
+      expect(unevenness(480), lessThan(.1));
+    });
+
+    test('手指微微晃動，不會直接變成文字的抖動', () {
+      // 只看前後兩筆是 0.117。
+      expect(unevenness(0, shake: .2), lessThan(.1));
+    });
+
+    test('密集觸控中有一筆微抖，等速拖動仍照原本的時刻走，放手不丟最後一段', () {
+      final track = _track()
+        ..add(_at(4, 4))
+        ..add(_at(8, 8))
+        ..add(_at(12, 12))
+        ..add(_at(16, 16.3))
+        ..add(_at(20, 20));
+      final move = track.sample(25500)!;
+      expect(move.timeStamp, const Duration(microseconds: 14500));
+      expect(move.position.dy, closeTo(14, 1e-9));
+      expect(move.delta.dy + track.finish()!.delta.dy, closeTo(20, 1e-9));
+      expect(track.hasLater, isFalse);
+    });
+
+    test('手指微微退回時，只在前後兩筆之間', () {
+      final track = _track()
+        ..add(_at(8, 1))
+        ..add(_at(16, 2))
+        ..add(_at(24, 1.8));
+      expect(_y(track.sample(29000)), inInclusiveRange(1.8, 2));
+    });
+
+    test('觸控停一陣子再來，不拿之前的間隔推算', () {
+      final track = _track();
+      for (var ms = 8; ms <= 48; ms += 8) {
+        track.add(_at(ms, ms.toDouble()));
+      }
+      track
+        ..add(_at(75, 75))
+        ..add(_at(83, 83));
+      final move = track.sample(90500)!;
+      expect(move.timeStamp, const Duration(microseconds: 79500));
+      expect(move.position.dy, closeTo(79, 1e-9));
     });
 
     test('突然轉向時，照前後兩筆走', () {
@@ -59,7 +130,7 @@ void main() {
         ..add(_at(8, 20))
         ..add(_at(16, 40))
         ..add(_at(24, 20));
-      expect(_y(track.sample(25000)), closeTo(30, 1e-9));
+      expect(_y(track.sample(31500)), closeTo(30, 1e-9));
     });
 
     test('按下的同一毫秒就移動，也走得到', () {
