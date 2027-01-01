@@ -1308,6 +1308,34 @@ void main() {
     }
   }, variant: TargetPlatformVariant.mobile());
 
+  group('手指離開前慢了一下，放手那一格不特別短', () {
+    // 最後一筆只走平常的一成。
+    final slowed = [for (var i = 0; i < 30; i++) i == 29 ? .1 : 1.0];
+    for (final reverse in [false, true]) {
+      testWidgets(reverse ? '反向清單' : '一般清單', (tester) async {
+        for (var phase = 0; phase < 8; phase++) {
+          final list = await open(tester, reverse: reverse);
+          final path = await _drag(
+            tester,
+            () => list.offset,
+            phase: phase,
+            distances: slowed,
+          );
+          final steps = [
+            for (var i = 22; i < 40; i++) (path[i] - path[i - 1]).abs(),
+          ];
+          for (var i = 1; i < steps.length - 1; i++) {
+            expect(
+              steps[i],
+              greaterThan(math.min(steps[i - 1], steps[i + 1]) - .6),
+              reason: '第 $phase 份時刻 $steps',
+            );
+          }
+        }
+      });
+    }
+  });
+
   testWidgets('放慢動畫時一樣接得上，不跳一大步', (tester) async {
     addTearDown(() => timeDilation = 1);
     final list = await open(tester);
